@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "代理身份与成本闸门 (dsh-agent-identity)",
+    "description": "为 DSH 会话判定 Main/Sub 与 Lead/Member 身份，动态授予 Lead 身份与委派章程，给跨会话派工消息加发送者身份信封，提供 dsh-bridge 工具/CLI，并以 policy.json 为单一真源执行成本闸门。"
+  }
+}

@@ -1,0 +1,310 @@
+#!/usr/bin/env node
+// dsh-bridge — CLI bridge between external harnesses and DSH Web, compatible with the legacy
+// subcommands and JSON shapes. Shares lib/bridge.js with the `dsh_bridge` DSH tool.
+//   list  [--running] [--json]
+//   read  <sessionId> [n]
+//   send  <sessionId> "<text>" [--steer] [--from-session <sid>] [--from-name <name>]
+//   create --cwd <dir> [--preset <id>] [--role main|sub]
+//   model <sessionId> <provider> <model> [effort]
+//   status <sessionId>
+//   wait  <sessionId> --timeout <sec> [--poll <sec>] [--until-file <path>]
+//   raw   <method> '<jsonArgs>'
+//   brief <sessionId> [--events N] [--max-chars M] [--with-errors] [--out FILE]
+import process from 'node:process';
+import fs from 'node:fs';
+import { createRpc } from '../lib/rpc.js';
+import { loadPolicy, resolveHome } from '../lib/policy.js';
+import { createRegistryStore, createIdentityService } from '../lib/registry.js';
+import {
+  dispatchBridge,
+  listSessions,
+  readMessages,
+  getSessionStatus,
+  waitForSession,
+  rawCall,
+  buildBrief,
+  formatListText,
+  formatReadText,
+  createSession,
+  checkDispatchGate,
+} from '../lib/bridge.js';
+import { senderFromEffective, externalSender } from '../lib/message.js';
+
+const argv = process.argv.slice(2);
+const [cmd, ...rest] = argv;
+
+function die(message, code = 2) {
+  console.error(`dsh-bridge: ${message}`);
+  process.exit(code);
+}
+
+function argOf(name, fallback = '') {
+  const index = rest.indexOf(name);
+  return index >= 0 ? rest[index + 1] : fallback;
+}
+
+function stripFlags(values, flagNames, valueFlags = []) {
+  const out = [];
+  for (let i = 0; i < values.length; i += 1) {
+    const value = values[i];
+    if (flagNames.includes(value)) continue;
+    if (valueFlags.includes(value)) {
+      i += 1; // skip its value
+      continue;
+    }
+    out.push(value);
+  }
+  return out;
+}
+
+function homeOf() {
+  try {
+    return resolveHome(process.env);
+  } catch {
+    return process.env.DSH_AGENT_IDENTITY_HOME || '';
+  }
+}
+
+function policyOf() {
+  try {
+    return loadPolicy({ home: homeOf(), env: process.env });
+  } catch {
+    return {};
+  }
+}
+
+async function senderFor({ fromSession, fromName, client }) {
+  const sid = fromSession || process.env.DSH_SESSION_ID || '';
+  if (sid) {
+    // Prefer the live plugin's resolved identity (respects manual/global overrides).
+    try {
+      const response = await client.request(`/agent-identity/session?sessionId=${encodeURIComponent(sid)}`, {
+        method: 'GET',
+        headers: { 'x-dsh-agent-identity': '1' },
+      });
+      if (response.status === 200 && response.json?.effective) {
+        return senderFromEffective(response.json.effective, sid);
+      }
+    } catch {
+      /* fall through to the sidecar registry */
+    }
+    try {
+      const home = homeOf();
+      if (home) {
+        const store = createRegistryStore({ home });
+        const entry = store.getEntry(sid);
+        if (entry) return senderFromEffective(entry, sid);
+      }
+    } catch {
+      /* external fallback */
+    }
+  }
+  return externalSender(fromName, sid);
+}
+
+async function loadGate() {
+  try {
+    const mod = await import('../lib/gate.js');
+    return { gateDecision: mod.gateDecision, holidaySnapshot: mod.holidaySnapshot };
+  } catch {
+    return null;
+  }
+}
+
+function serviceOf(home, policy) {
+  if (!home) return null;
+  try {
+    return createIdentityService({ home, policy: () => policy });
+  } catch {
+    return null;
+  }
+}
+
+async function main() {
+  if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
+    console.log('usage: dsh-bridge list|read|send|create|model|status|wait|raw|brief ...');
+    return 0;
+  }
+  const client = createRpc({ env: process.env });
+  const rpc = client.rpc;
+  const home = homeOf();
+  const policy = policyOf();
+  const service = serviceOf(home, policy);
+
+  if (cmd === 'list') {
+    const rows = await listSessions({ rpc, running: rest.includes('--running') });
+    if (rest.includes('--json')) console.log(JSON.stringify(rows, null, 2));
+    else console.log(formatListText(rows));
+    return 0;
+  }
+  if (cmd === 'read') {
+    const entries = await readMessages({ rpc, sessionId: rest[0], count: rest[1] });
+    console.log(formatReadText(entries));
+    return 0;
+  }
+  if (cmd === 'send') {
+    const sid = rest[0];
+    if (!sid) die('usage: send <sessionId> <text> [--steer] [--from-session <sid>] [--from-name <name>]');
+    const text = stripFlags(rest.slice(1), ['--steer'], ['--from-session', '--from-name']).join(' ');
+    if (!text) die('usage: send <sessionId> <text>');
+    const sender = await senderFor({ fromSession: argOf('--from-session'), fromName: argOf('--from-name'), client });
+    let targetStatus = service?.status(sid) ?? null;
+    if (targetStatus) {
+      let provider;
+      let model;
+      try {
+        const st = await getSessionStatus({ rpc, sessionId: sid });
+        const index = st.model.indexOf('/');
+        if (index > 0) {
+          provider = st.model.slice(0, index);
+          model = st.model.slice(index + 1);
+        }
+      } catch {
+        /* advisory */
+      }
+      const check = checkDispatchGate({ targetStatus, gate: await loadGate(), policy, env: process.env, provider, model });
+      if (check.blocked) {
+        console.log(JSON.stringify({ ok: false, sessionId: sid, error: check.error, gated: true, price: check.price, waitUntil: check.waitUntil }));
+        return 1;
+      }
+    }
+    const result = await dispatchBridge(
+      { action: 'send', sessionId: sid, text, steer: rest.includes('--steer') },
+      { rpc, service, policy, gate: await loadGate(), env: process.env, sender },
+    );
+    console.log(JSON.stringify(result));
+    return result.ok ? 0 : 1;
+  }
+  if (cmd === 'create') {
+    const cwd = argOf('--cwd');
+    const preset = argOf('--preset');
+    const role = argOf('--role', 'sub') === 'main' ? 'main' : 'sub';
+    // Prefer the live plugin route so the registry is updated in-process immediately.
+    try {
+      const response = await client.request('/agent-identity/bridge/create', {
+        method: 'POST',
+        headers: { 'x-dsh-agent-identity': '1' },
+        body: { cwd, preset, role, fromSession: process.env.DSH_SESSION_ID || '' },
+      });
+      if (response.status === 200 && response.json && typeof response.json === 'object') {
+        console.log(JSON.stringify(response.json));
+        return response.json.ok === true ? 0 : 1;
+      }
+    } catch {
+      /* direct RPC fallback below */
+    }
+    // Fallback: direct RPC; record the create intent (reconciled by cwd) and the bridge marker.
+    const store = createRegistryStore({ home });
+    store.addPendingCreate({ cwd, preset });
+    const created = await createSession({ rpc, cwd, preset });
+    if (!created.ok) {
+      console.log(JSON.stringify({ ok: false, error: created.error, result: created.result }));
+      return 1;
+    }
+    if (created.sessionId && role === 'sub') {
+      store.markBridge(created.sessionId, { cwd, preset, role: 'sub' });
+    } else {
+      store.consumePendingCreate(cwd);
+    }
+    console.log(JSON.stringify({
+      ok: true,
+      action: 'create',
+      sessionId: created.sessionId,
+      role,
+      agentPreset: created.agentPreset,
+      result: created.result,
+    }));
+    return 0;
+  }
+  if (cmd === 'model') {
+    const [sid, provider, model, effort] = rest;
+    if (!sid || !provider || !model) die('usage: model <sessionId> <provider> <model> [effort]');
+    const result = await dispatchBridge(
+      { action: 'model', sessionId: sid, provider, model, effort },
+      { rpc, service, policy },
+    );
+    console.log(JSON.stringify(result.result ?? result));
+    return result.ok ? 0 : 1;
+  }
+  if (cmd === 'status') {
+    if (!rest[0]) die('usage: status <sessionId>');
+    const status = await getSessionStatus({ rpc, sessionId: rest[0] });
+    console.log(JSON.stringify(status, null, 1));
+    return 0;
+  }
+  if (cmd === 'wait') {
+    const sid = rest[0];
+    if (!sid) die('usage: wait <sessionId> --timeout <sec> [--poll <sec>] [--until-file <path>]');
+    const timeoutRaw = argOf('--timeout', '');
+    if (!timeoutRaw) {
+      console.error(
+        'dsh-bridge wait: --timeout is required (no silent default).\n' +
+        '  mode A  short phases (/plan, approvals):  --timeout 1800 --poll 15\n' +
+        '  mode B  single-step batch + --until-file:  --timeout 3600 --poll 15\n' +
+        '  mode C  long compute: do NOT wait here; use the local 0-token watchdog.',
+      );
+      return 2;
+    }
+    const timeoutS = Number(timeoutRaw);
+    if (!Number.isFinite(timeoutS) || timeoutS <= 0) {
+      console.error(`dsh-bridge wait: --timeout must be a positive number of seconds, got: ${timeoutRaw}`);
+      return 2;
+    }
+    const file = argOf('--until-file', '');
+    const pollS = Number(argOf('--poll', '5'));
+    const controller = new AbortController();
+    process.once('SIGINT', () => controller.abort());
+    process.once('SIGTERM', () => controller.abort());
+    try {
+      const result = await waitForSession({ rpc, sessionId: sid, timeoutSec: timeoutS, pollSec: pollS, untilFile: file, signal: controller.signal });
+      console.log(JSON.stringify(result));
+      return result.done ? 0 : 3;
+    } catch (error) {
+      if (error?.name === 'AbortError') return 130;
+      throw error;
+    }
+  }
+  if (cmd === 'raw') {
+    let args = {};
+    try {
+      args = JSON.parse(rest[1] || '{}');
+    } catch {
+      die('raw: arguments must be valid JSON');
+    }
+    const result = await rawCall({ rpc, method: rest[0], args });
+    console.log(JSON.stringify(result.json).slice(0, 4000));
+    return 0;
+  }
+  if (cmd === 'brief') {
+    const sid = rest[0];
+    if (!sid) die('usage: brief <sessionId> [--out FILE] [--events N] [--max-chars M] [--with-errors]');
+    const text = await buildBrief({
+      rpc,
+      sessionId: sid,
+      options: {
+        events: argOf('--events', '4000'),
+        maxChars: argOf('--max-chars', '700'),
+        withErrors: rest.includes('--with-errors'),
+        keepUser: argOf('--keep-user', '16'),
+        keepAssist: argOf('--keep-assist', '16'),
+      },
+    });
+    const out = argOf('--out', '');
+    if (out) {
+      fs.writeFileSync(out, text);
+      console.error(`written: ${out} (${text.length} chars)`);
+    } else {
+      process.stdout.write(text);
+    }
+    return 0;
+  }
+  die(`unknown command: ${cmd}`);
+  return 2;
+}
+
+main().then((code) => {
+  if (typeof code === 'number' && code !== 0) process.exit(code);
+}, (error) => {
+  console.error(`dsh-bridge: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+});

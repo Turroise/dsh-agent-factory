@@ -1,0 +1,10 @@
+node_modules/
+evidence/
+backups/
+tests/
+*.log
+*.tmp-*
+registry.json
+policy.json
+pending-creates.json
+tests/.tmp/

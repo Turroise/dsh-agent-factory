@@ -1,0 +1,68 @@
+{
+  "name": "dsh-agent-identity",
+  "version": "0.0.1",
+  "description": "Session identity (Main/Lead, Sub/Member), cross-session message identity, dsh-bridge tools/CLI, and a policy-driven cost gate for DeepSeek Harness.",
+  "icon": "./icon.svg",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "agent-identity",
+    "cost-gate",
+    "dsh-bridge"
+  ],
+  "author": "Turroise",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Turroise/dsh-agent-identity.git"
+  },
+  "homepage": "https://github.com/Turroise/dsh-agent-identity#readme",
+  "bugs": {
+    "url": "https://github.com/Turroise/dsh-agent-identity/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "lib",
+    "bin",
+    "scripts",
+    "locale",
+    "icon.svg",
+    "README.md",
+    "README.en.md",
+    "LICENSE",
+    "prompts"
+  ],
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.3.0-rc.4 <0.4.0"
+  },
+  "scripts": {
+    "test": "node --test tests/"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
