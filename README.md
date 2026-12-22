@@ -4,7 +4,7 @@
 
 为 DeepSeek Harness（DSH 0.3.0-rc.4）提供会话身份判定（Main/Sub、Lead/Member）、Lead 身份与委派章程动态授予、跨会话派工消息身份信封、`dsh_bridge` 工具/CLI，以及由 `policy.json` 单一真源驱动的成本闸门。
 
-> **当前发布版本：v0.0.1**（2026-12-22）。各版本说明只在 [GitHub Releases](https://github.com/Turroise/dsh-agent-identity/releases) 维护；本仓库不嵌入 changelog（归档见 `docs/releases/`）。
+> **当前发布版本：v0.0.2**（2026-12-22）。各版本说明只在 [GitHub Releases](https://github.com/Turroise/dsh-agent-identity/releases) 维护；本仓库不嵌入 changelog（归档见 `docs/releases/`）。
 
 ## 速览
 
@@ -132,7 +132,7 @@ bash scripts/rollback.sh --dsh-home "$HOME/.dsh" --allow-real-profile
 | 官方包 | 无替换/补丁（纯 bundle + 客户端 UI；inject `dsh-client-locale`、`dsh-client-ui-settings`、`dsh-client-ui-conversation`） |
 | 主题 / 集成 | 无强制主题（`--dsw-*` token + fallback）；可选 `dsh-longer-turn` 0.0.9（未装降级）、`dsh-cost-meter`、旧 `metered-strip-local`（兼容幂等） |
 | 运行时 / 安装 | Node.js ≥ 22；bash；默认 dry-run；`--dsh-home DIR --allow-real-profile` 隔离试用 |
-| 不支持 / 未验证 | 其他 DSH 大版本；非 GitHub Actions 的 npm 自动发布；真实 Web 端到端（待 R2） |
+| 不支持 / 未验证 | 其他 DSH 大版本；非 GitHub Actions 的 npm 自动发布；修复后的完整冷启动重启复验；真机 ≤3 新会话复用 |
 
 </details>
 
@@ -148,9 +148,10 @@ bash scripts/rollback.sh --dsh-home "$HOME/.dsh" --allow-real-profile
 
 ### 未真机项（仅离线 / shadow / core 覆盖，不是产品失败）
 
-- **真实 DSH Web 集成、live 截图、真机 ≤3 新会话复用**：隔离端到端/DOM/Chromium harness 已覆盖；真机安装/重启需 R2，当前 **NOT_RUN**。
+- **修复后的完整冷启动复验**：2026-12-22 真机安装、插件热重载、真实 Chromium 头部 Main|Sub 开关与设置页「Agent identity」已验收；补 `peerDependencies` 后的完整 `dsh web` 冷启动复验尚未进行（该修复已通过热重载生效）。
+- **真机 ≤3 新会话复用**：隔离端到端/DOM/Chromium harness 已覆盖；真机未做。
 - **npm registry 安装验证**：发布前用 `npm pack` 清单/解包验证；registry 端到端在 npm 发布后补验。
-- **strict / 设置页真实 Web 槽位**：DOM/组件与 harness 截图覆盖；真机待 R2 确认。
+- **strict / 设置页真机交互**：设置页已真实渲染；strict 工作区树勾选与保存的真机点击尚未做（DOM/组件与 harness 截图覆盖）。
 
 ### 权限与安全边界
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-identity",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Session identity (Main/Lead, Sub/Member), cross-session message identity, dsh-bridge tools/CLI, and a policy-driven cost gate for DeepSeek Harness.",
   "icon": "./icon.svg",
   "keywords": [
@@ -48,6 +48,9 @@
   "engines": {
     "node": ">=22",
     "dsh": ">=0.3.0-rc.4 <0.4.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": ">=0.3.0-rc.4 <0.4.0"
   },
   "scripts": {
     "test": "node --test tests/"

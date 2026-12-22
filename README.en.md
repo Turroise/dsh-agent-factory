@@ -4,7 +4,7 @@
 
 Provides DeepSeek Harness (DSH 0.3.0-rc.4) with per-session identity (Main/Sub, Lead/Member), dynamic Lead identity and delegation charter injection, sender-identity envelopes for cross-session dispatch messages, the `dsh_bridge` tool/CLI, and a cost gate driven by a single `policy.json` source of truth.
 
-> **Current release: v0.0.1** (2026-12-22). Release notes live only in [GitHub Releases](https://github.com/Turroise/dsh-agent-identity/releases); this repository does not embed a changelog (archive under `docs/releases/`).
+> **Current release: v0.0.2** (2026-12-22). Release notes live only in [GitHub Releases](https://github.com/Turroise/dsh-agent-identity/releases); this repository does not embed a changelog (archive under `docs/releases/`).
 
 ## At a Glance
 
@@ -132,7 +132,7 @@ Verify: after uninstall the `dsh-agent-identity:cost-gate` block is gone from `$
 | Official packages | None replaced/patched (pure bundle + client UI; injects `dsh-client-locale`, `dsh-client-ui-settings`, `dsh-client-ui-conversation`) |
 | Theme / integrations | No hard theme dependency (`--dsw-*` tokens + fallback); optional `dsh-longer-turn` 0.0.9 (auto-degrade), `dsh-cost-meter`, legacy `metered-strip-local` (compatible/idempotent) |
 | Runtime / install | Node.js ≥ 22; bash; dry-run by default; `--dsh-home DIR --allow-real-profile` isolated trial |
-| Unsupported / unverified | Other DSH major versions; npm auto-publish outside GitHub Actions; real-Web end-to-end (pending R2) |
+| Unsupported / unverified | Other DSH major versions; npm auto-publish outside GitHub Actions; full cold-start restart after the import fix; live ≤3-new-session reuse |
 
 </details>
 
@@ -148,9 +148,10 @@ Verify: after uninstall the `dsh-agent-identity:cost-gate` block is gone from `$
 
 ### Unverified items (offline / shadow / core coverage only; not product failures)
 
-- **Real DSH Web integration, live screenshots, live ≤3-session reuse**: covered by isolated end-to-end/DOM/Chromium harness; live install/restart needs R2, currently **NOT_RUN**.
+- **Full cold start after the fix**: live install, in-process plugin reload, and the real Chromium header Main|Sub switch and Settings > Agent identity page were verified on 2026-12-22; a full `dsh web` cold restart after adding `peerDependencies` has not yet been repeated (the fix is active via reload).
+- **Live ≤3-new-session reuse**: covered by the isolated end-to-end/DOM/Chromium harness; not yet done live.
 - **npm registry install verification**: pre-release validated with `npm pack` manifest/unpack; registry end-to-end follows after npm publish.
-- **Strict / settings real Web slot**: covered by DOM/component tests and harness screenshots; live pending R2.
+- **Strict / settings live interaction**: the settings page renders live; clicking the strict workspace tree and saving in the real UI is not yet done (DOM/component and harness screenshots cover it).
 
 ### Permissions & security boundaries
 
