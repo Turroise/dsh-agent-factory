@@ -3,7 +3,9 @@
 // subcommands and JSON shapes. Shares lib/bridge.js with the `dsh_bridge` DSH tool.
 //   list  [--running] [--json]
 //   read  <sessionId> [n]
-//   send  <sessionId> "<text>" [--steer] [--from-session <sid>] [--from-name <name>]
+//   send  <sessionId> "<text>" [--from-session <sid>] [--from-name <name>]   (always steer; --steer accepted as no-op)
+//   reply "<text>" [--session <sid>] [--from-session <sid>] [--from-name <name>]   (always steer)
+//   escalate "<text>" [--session <sid>] [--from-session <sid>] [--from-name <name>]   (always steer)
 //   create --cwd <dir> [--preset <id>] [--role main|sub]
 //   model <sessionId> <provider> <model> [effort]
 //   status <sessionId>
@@ -102,6 +104,25 @@ async function senderFor({ fromSession, fromName, client }) {
   return externalSender(fromName, sid);
 }
 
+// EXPERIMENTAL (0.0.4): prefer the live plugin's delivery route (host-native Agent delivery +
+// source metadata + pending hold probe). Returns null when the route is unavailable so the
+// legacy direct-RPC path below keeps working unchanged.
+async function tryHostBridge(client, payload) {
+  try {
+    const response = await client.request('/agent-identity/bridge/send', {
+      method: 'POST',
+      headers: { 'x-dsh-agent-identity': '1' },
+      body: payload,
+    });
+    if (response.status === 200 && response.json && typeof response.json === 'object' && typeof response.json.ok === 'boolean') {
+      return response.json;
+    }
+  } catch {
+    /* route unavailable -> fallback */
+  }
+  return null;
+}
+
 async function loadGate() {
   try {
     const mod = await import('../lib/gate.js');
@@ -122,7 +143,7 @@ function serviceOf(home, policy) {
 
 async function main() {
   if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
-    console.log('usage: dsh-bridge list|read|send|create|model|status|wait|raw|brief ...');
+    console.log('usage: dsh-bridge list|read|send|reply|escalate|create|model|status|wait|raw|brief ...');
     return 0;
   }
   const client = createRpc({ env: process.env });
@@ -144,9 +165,21 @@ async function main() {
   }
   if (cmd === 'send') {
     const sid = rest[0];
-    if (!sid) die('usage: send <sessionId> <text> [--steer] [--from-session <sid>] [--from-name <name>]');
+    if (!sid) die('usage: send <sessionId> <text> [--from-session <sid>] [--from-name <name>]  (always steer; --steer accepted as no-op)');
     const text = stripFlags(rest.slice(1), ['--steer'], ['--from-session', '--from-name']).join(' ');
     if (!text) die('usage: send <sessionId> <text>');
+    const hostResult = await tryHostBridge(client, {
+      action: 'send',
+      sessionId: sid,
+      text,
+      steer: true,
+      fromSession: argOf('--from-session') || process.env.DSH_SESSION_ID || '',
+      fromName: argOf('--from-name'),
+    });
+    if (hostResult) {
+      console.log(JSON.stringify(hostResult));
+      return hostResult.ok ? 0 : 1;
+    }
     const sender = await senderFor({ fromSession: argOf('--from-session'), fromName: argOf('--from-name'), client });
     let targetStatus = service?.status(sid) ?? null;
     if (targetStatus) {
@@ -169,8 +202,36 @@ async function main() {
       }
     }
     const result = await dispatchBridge(
-      { action: 'send', sessionId: sid, text, steer: rest.includes('--steer') },
+      { action: 'send', sessionId: sid, text, steer: true },
       { rpc, service, policy, gate: await loadGate(), env: process.env, sender },
+    );
+    console.log(JSON.stringify(result));
+    return result.ok ? 0 : 1;
+  }
+  if (cmd === 'reply' || cmd === 'escalate') {
+    const text = stripFlags(rest, ['--steer'], ['--from-session', '--from-name', '--session']).join(' ');
+    if (!text) die(`usage: ${cmd} "<text>" [--session <sid>] [--from-session <sid>] [--from-name <name>]`);
+    const explicit = argOf('--session');
+    const hostResult = await tryHostBridge(client, {
+      action: cmd,
+      sessionId: explicit || undefined,
+      text,
+      steer: true,
+      fromSession: argOf('--from-session') || process.env.DSH_SESSION_ID || '',
+      fromName: argOf('--from-name'),
+    });
+    if (hostResult) {
+      console.log(JSON.stringify(hostResult));
+      return hostResult.ok ? 0 : 1;
+    }
+    const sender = await senderFor({
+      fromSession: argOf('--from-session'),
+      fromName: argOf('--from-name'),
+      client,
+    });
+    const result = await dispatchBridge(
+      { action: cmd, sessionId: explicit || undefined, text, steer: true },
+      { rpc, service, policy, env: process.env, sender },
     );
     console.log(JSON.stringify(result));
     return result.ok ? 0 : 1;

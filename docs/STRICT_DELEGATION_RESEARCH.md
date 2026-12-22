@@ -1,6 +1,6 @@
-# t14 — strict 委派层与插件设置页接口调研（只读）
+# strict 委派层与插件设置页接口调研（只读）
 
-- 任务：t14（architect），供 t15（host/core）与 t16（UI/ui）使用
+- 用途：strict 委派层与插件设置页的接口基线（供 Host 与 UI 实现参考）
 - 日期：2026-12-22
 - DSH 版本：`0.3.0-rc.4`
 - 边界：只读调研；未改 live `~/.dsh`、未安装/重启服务。最小示例仅落在本地实验目录（不随仓库发布）。
@@ -76,7 +76,7 @@ ctx.on('tools/pre-execute', async (exec, next) => PreToolDecision, { prepend: tr
 | Hook bridge（`PreToolUse`/`PostToolUse`，`docs/subsystems/session.md:1064`） | 外部 hook 桥接记录 `hook/invoked`/`hook/result` | 当前安装无 `dsh-hook-protocol` 包（`ls .../node_modules/@deepseek-ai | grep hook` 无结果）；非插件 API，不采用 |
 | PTC `run_code`（`docs/tool-catalog.zh.md:29,844-886`） | 程序内子调用进入同一受守卫流水线 | strict 必须把 `run_code` 列入 blockedTools，否则 Main 可在程序内绕过直接调用 write/bash；子调用同样经 `tools/pre-execute` 拦截 |
 
-### 1.3 当前实现位置（t15 已落地，供复核）
+### 1.3 当前实现位置（供复核）
 
 - `plugin/lib/delegation.js`
   - 常量：`DEFAULT_BLOCKED_TOOLS`（:12）、`PROTECTED_TOOL_NAMES`/`PROTECTED_TOOL_PREFIXES`（:16-29）。
@@ -118,7 +118,7 @@ ctx.slots.inject('settings.section', () => ctx.slots.register({
   - `GET /agent-identity/settings` → `{ok:true, policy, blockedTools, defaultBlockedTools, protectedTools, workspaces:[{id,path,title}], effective:{strict,strictWorkspaces,charterEnabled,toastWarnings,gateEnabled}}`（:906-928）
 - 写实现：`policy.js:517-534` `updatePolicy`（`assertAllowedPatch` → `mergeDeep` → `validatePolicy` → `savePolicy`）；深合并 `mergeDeep` 规则：对象递归合并，数组与标量整体替换（`policy.js:388-403`）。
 - 热生效：guard 每次工具调用 `readPolicy()`（`delegation.js:146-154` 调 `reloadPolicy`）；Lead 章程 `text` 回调每次 `assemble()` 读当前 policy（`index.js:445-447`）；客户端设置页保存后回显响应里的 `policy`，身份开关轮询 `revision` 生效。
-- 最小示例（仅临时目录，`node --check` 通过）：`experiments/t14-settings-example/client-settings-section.js`、`experiments/t14-settings-example/host-settings-payload.js`。
+- 最小示例仅在本地临时目录校验（`node --check` 通过，不随仓库发布）。
 
 ### 2.3 设置页应暴露的开关（最终契约）
 
@@ -180,15 +180,14 @@ ctx.slots.inject('settings.section', () => ctx.slots.register({
 7. **PTC 子调用**：程序内子调用也走流水线（`docs/subsystems/tools.zh.md:628-659`），且 `run_code` 本身被拦，双保险。
 8. **验证方式**：单测覆盖 `decideDelegation`（advisory/strict、protected、not-main、outside workspace、`/a` vs `/ab`）；新会话端到端（≤3 个测试会话复用）确认 Main 在 strict 工作区调用 `bash`/`write` 被拒且 `read`/`dsh_bridge` 可用，Sub 不受影响。
 
-## 5. 设置页与 t15/t16 交接
+## 5. 设置页与实现交接
 
-- **t15（host/core）**：保持 `delegation {strict, strictWorkspaces, blockedTools}` 默认与白名单（`blockedTools` 只读）；`identity.lead.charterEnabled` 与 `identity.toastWarnings` 校验/默认/patch 白名单；`GET /agent-identity/settings`、`/workspaces` 已加；`tools/pre-execute`+`guard` fail-open；`listWorkspaces` realpath 去重。
-- **t16（UI）**：`settings.section` 注册（`id:'agent-identity'`, `order:50`）；字段见 §2.3；保存走 `POST /agent-identity/policy {patch}`（只 patch `delegation.strict`、`delegation.strictWorkspaces`、`identity.lead.charterEnabled`、`identity.toastWarnings`、`gate.enabled`）；`blockedTools` 只读展示；工作区候选来自 `useWorkspaces(s=>s.items)` + `useSessions` 的 cwd，按 realpath 去重、父路径覆盖子路径。
+- **Host（core）**：保持 `delegation {strict, strictWorkspaces, blockedTools}` 默认与白名单（`blockedTools` 只读）；`identity.lead.charterEnabled` 与 `identity.toastWarnings` 校验/默认/patch 白名单；`GET /agent-identity/settings`、`/workspaces` 已加；`tools/pre-execute`+`guard` fail-open；`listWorkspaces` realpath 去重。
+- **UI**：`settings.section` 注册（`id:'agent-identity'`, `order:50`）；字段见 §2.3；保存走 `POST /agent-identity/policy {patch}`（只 patch `delegation.strict`、`delegation.strictWorkspaces`、`identity.lead.charterEnabled`、`identity.toastWarnings`、`gate.enabled`）；`blockedTools` 只读展示；工作区候选来自 `useWorkspaces(s=>s.items)` + `useSessions` 的 cwd，按 realpath 去重、父路径覆盖子路径。
 
 ## 6. 验证记录
 
-- `node --check experiments/t14-settings-example/client-settings-section.js` → exit 0
-- `node --check experiments/t14-settings-example/host-settings-payload.js` → exit 0
+- 临时目录最小示例 `node --check` → exit 0
 - `node --input-type=module -e` 导入 `plugin/lib/delegation.js`：`DEFAULT_BLOCKED_TOOLS` 输出 `["write","edit","apply_patch","bash","run_code"]`；`isPathWithin('/a','/ab')=false`、`isPathWithin('/a','/a')=true`、`isPathWithin('/a/b','/a')=true`；Main+bash+strict 命中 blocked、Sub 不拦（`not-main`）。
 - 只读：未写 `~/.dsh`、未安装/重启；live 下 `~/.dsh/agent-identity` 不存在（t1 验证）。
 

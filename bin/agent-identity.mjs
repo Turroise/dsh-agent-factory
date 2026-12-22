@@ -11,10 +11,14 @@
 //   windows          schedule snapshot for lib/window.sh (--shell | --json)
 //   clock            gate-clock read-only check (--check)
 //   install-prompt   write the cost-gate managed block into $DSH_HOME/AGENTS.md
+//                    (--backup-dir DIR places AGENTS.md backup in that dir)
 //   uninstall-prompt remove only that managed block
 //   prompt-status    report the managed block status (--json)
 //   install-prompts  install/upgrade-sync official lead.md/sub.md with edit protection
 //   prompts-status   report role prompt files, install record and external overrides
+//   install-skill    install/upgrade-sync the bundled cost-gate skill (edit-protected)
+//   uninstall-skill  remove the bundled cost-gate skill (preserves user edits)
+//   skill-status     report the bundled skill install state
 //
 // No secrets, machine paths, usernames or session ids are ever printed except
 // the caller's own session id when passed explicitly.
@@ -52,6 +56,7 @@ import {
 import { identityForSession } from '../lib/metered-strip.js';
 import { checkGateClock } from '../lib/gate-clock.js';
 import { applyPrompts, promptsStatus } from '../lib/prompts-install.js';
+import { installSkill, uninstallSkill, skillStatus } from '../lib/skill-install.js';
 
 const BOOLEAN_FLAGS = new Set([
   'json', 'shell', 'explain', 'help', 'h', 'init', 'get', 'validate', 'force',
@@ -245,6 +250,7 @@ function cmdStatus(args) {
   }, policy);
   const clock = checkGateClock({ policy, env });
   const block = promptBlockStatus({ env });
+  const skill = skillStatus({ env });
   const out = {
     sessionId: ctx.sessionId || null,
     identity: ctx.identity,
@@ -256,6 +262,16 @@ function cmdStatus(args) {
     home: resolveHome(env),
     dshHome: resolveDshHome(env),
     promptBlock: block,
+    skill: {
+      path: skill.skillPath,
+      exists: skill.exists,
+      installed: skill.installed,
+      matchesBundled: skill.matchesBundled,
+      userEdited: skill.userEdited,
+      recordedSha: skill.recordedSha,
+      currentSha: skill.currentSha,
+      bundledSha: skill.bundledSha,
+    },
     clock: {
       hard: clock.hard,
       price: clock.price,
@@ -273,6 +289,7 @@ function cmdStatus(args) {
   process.stdout.write(`price          : ${decision.price}\n`);
   process.stdout.write(`policy         : ${detailed.path} (${detailed.source})\n`);
   process.stdout.write(`prompt block   : ${block.path} installed=${block.installed} markers=${block.markerStatus}\n`);
+  process.stdout.write(`skill          : ${skill.skillPath} installed=${skill.installed} matchesBundled=${skill.matchesBundled} userEdited=${skill.userEdited}\n`);
   process.stdout.write(`gate-clock     : hard=${clock.hard} autoPause=${clock.autoPause.action} (${clock.autoPause.reason})\n`);
   process.stdout.write(`line           : ${out.line}\n`);
   return 0;
@@ -384,8 +401,11 @@ function cmdClock(args) {
 
 function cmdInstallPrompt(args, install) {
   const env = envWithPolicyFile(args);
+  const backupDir = install && args['backup-dir'] !== undefined && args['backup-dir'] !== true
+    ? String(args['backup-dir'])
+    : undefined;
   const res = install
-    ? installPromptBlock({ env, file: args.file, dryRun: Boolean(args['dry-run']) })
+    ? installPromptBlock({ env, file: args.file, dryRun: Boolean(args['dry-run']), backupDir })
     : uninstallPromptBlock({ env, file: args.file, dryRun: Boolean(args['dry-run']) });
   if (args.json) {
     process.stdout.write(JSON.stringify(res, null, 2) + '\n');
@@ -405,8 +425,38 @@ function cmdPromptStatus(args) {
   if (args.json) {
     process.stdout.write(JSON.stringify(res, null, 2) + '\n');
   } else {
-    process.stdout.write(`path=${res.path} exists=${res.exists} installed=${res.installed} markers=${res.markerStatus} innerMetered=${res.hasInnerMeteredBlock}\n`);
+    process.stdout.write(`path=${res.path} exists=${res.exists} installed=${res.installed} markers=${res.markerStatus} rulesMarkers=${res.rulesMarkerStatus} innerMetered=${res.hasInnerMeteredBlock}\n`);
   }
+  return 0;
+}
+
+function cmdInstallSkill(args, install) {
+  const env = envWithPolicyFile(args);
+  const backupDir = args['backup-dir'] !== undefined && args['backup-dir'] !== true ? String(args['backup-dir']) : null;
+  const res = install
+    ? installSkill({ env, dryRun: Boolean(args['dry-run']), backupDir })
+    : uninstallSkill({ env, dryRun: Boolean(args['dry-run']) });
+  if (args.json) {
+    process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+    return res.ok ? 0 : 1;
+  }
+  for (const action of res.actions || []) process.stdout.write(`${action.message || `[${action.action}] ${action.path}`}\n`);
+  for (const warning of res.warnings || []) process.stdout.write(`warning: ${warning}\n`);
+  process.stdout.write(`skill: ${res.skillPath} exists=${res.exists} matchesBundled=${res.matchesBundled} userEdited=${res.userEdited} changed=${res.changed}${res.dryRun ? ' [dry-run]' : ''}\n`);
+  return res.ok ? 0 : 1;
+}
+
+function cmdSkillStatus(args) {
+  const env = envWithPolicyFile(args);
+  const res = skillStatus({ env });
+  if (args.json) {
+    process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+    return 0;
+  }
+  process.stdout.write(`skill          : ${res.skillPath}\n`);
+  process.stdout.write(`exists         : ${res.exists} matchesBundled=${res.matchesBundled} matchesRecorded=${res.matchesRecorded} userEdited=${res.userEdited}\n`);
+  process.stdout.write(`record         : ${res.recordPath} exists=${res.recordExists} valid=${res.recordValid} version=${res.version || '-'} recordedSha=${res.recordedSha || '-'}\n`);
+  process.stdout.write(`sha            : current=${res.currentSha || '-'} bundled=${res.bundledSha}\n`);
   return 0;
 }
 
@@ -468,11 +518,14 @@ commands:
   policy [--get] | --init [--force] | --validate | --set '<json>' | --patch-file FILE
   windows [--shell|--json]
   clock [--check] [--json]
-  install-prompt [--dry-run] [--json] [--file PATH]
+  install-prompt [--dry-run] [--json] [--file PATH] [--backup-dir DIR]
   uninstall-prompt [--dry-run] [--json] [--file PATH]
   prompt-status [--json] [--file PATH]
   install-prompts [--dry-run] [--json] [--backup-dir DIR] [--version V]
   prompts-status [--json]
+  install-skill [--dry-run] [--json] [--backup-dir DIR]
+  uninstall-skill [--dry-run] [--json]
+  skill-status [--json]
 `);
 }
 
@@ -497,6 +550,9 @@ function main() {
       case 'prompt-status': return cmdPromptStatus(args);
       case 'install-prompts': return cmdInstallPrompts(args);
       case 'prompts-status': return cmdPromptsStatus(args);
+      case 'install-skill': return cmdInstallSkill(args, true);
+      case 'uninstall-skill': return cmdInstallSkill(args, false);
+      case 'skill-status': return cmdSkillStatus(args);
       default:
         process.stderr.write(`agent-identity: unknown command "${command}"\n`);
         printHelp();

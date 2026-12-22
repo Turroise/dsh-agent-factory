@@ -4,16 +4,16 @@
 
 Provides DeepSeek Harness (DSH 0.3.0-rc.4) with per-session identity (Main/Sub, Lead/Member), dynamic Lead identity and delegation charter injection, sender-identity envelopes for cross-session dispatch messages, the `dsh_bridge` tool/CLI, and a cost gate driven by a single `policy.json` source of truth.
 
-> **Current release: v0.0.2** (2026-12-22). Release notes live only in [GitHub Releases](https://github.com/Turroise/dsh-agent-identity/releases); this repository does not embed a changelog (archive under `docs/releases/`).
+> **Current release: v0.0.4** (2026-12-23). Release notes live only in [GitHub Releases](https://github.com/Turroise/dsh-agent-identity/releases); this repository does not embed a changelog (archive under `docs/releases/`).
 
 ## At a Glance
 
 | Item | Value |
 | --- | --- |
 | DSH baseline | **0.3.0-rc.4**; replaces/patches no official package (pure bundle: `dsh.bundle.patch` + `dsh.client` UI) |
-| Intrusion level | Writes the `dsh-agent-identity:cost-gate` block in `$DSH_HOME/AGENTS.md`, `$DSH_HOME/agent-identity/` (policy/prompts/bin/logs/backup) and `$DSH_HOME/cost-gate/{bin,lib,policy.json symlink}`; adds the plugin bundle to the profile (`--install-plugin`); does not modify the global DSH install; reversible |
+| Intrusion level | Writes the cost-gate block + generic identity/delegation/reporting rules block in `$DSH_HOME/AGENTS.md`, `$DSH_HOME/agent-identity/` (policy/prompts/links/skill record/bin/logs/backup), `$DSH_HOME/skills/cost-gate/SKILL.md` and `$DSH_HOME/cost-gate/{bin,lib,policy.json symlink}`; adds the plugin bundle to the profile (`--install-plugin`); does not modify the global DSH install; reversible |
 | Isolated trial | `bash scripts/install.sh --dsh-home /tmp/agent-identity-trial --allow-real-profile` (isolated `DSH_HOME`, never touches the real profile; dry-run by default) |
-| Reversibility | Backup in `$DSH_HOME/agent-identity/backup/`; rollback `bash scripts/rollback.sh --dsh-home "$HOME/.dsh" --allow-real-profile`; uninstall `bash scripts/uninstall.sh --allow-real-profile --remove-plugin`; `dsh web` restart is done by the user |
+| Reversibility | Backup in `$DSH_HOME/agent-identity/backup/`; list backups with `bash scripts/rollback.sh --list --dsh-home "$HOME/.dsh"`, then roll back with `bash scripts/rollback.sh --backup "$HOME/.dsh/agent-identity/backup/install-<stamp>" --dsh-home "$HOME/.dsh" --allow-real-profile` (use the actual directory name from `--list`; it may be `install-*`/`uninstall-*` etc.); uninstall `bash scripts/uninstall.sh --allow-real-profile --remove-plugin`; `dsh web` restart is done by the user |
 
 ## Before / After
 
@@ -21,7 +21,7 @@ Provides DeepSeek Harness (DSH 0.3.0-rc.4) with per-session identity (Main/Sub, 
 | --- | --- | --- |
 | Identity | No Main/Sub concept | Automatic Main/Sub and project/task resolution (git root = project, true subdirectory = task; runtime `origin=subagent`/`delegationDepth>0` → Sub; bridge-created sessions default to Sub; user-created sessions default to Main); manual UI switch + global override |
 | Lead identity | Same prompt for every session | Only effective Main dynamically receives Lead identity/name/delegation charter; never written to history/`AGENTS.md`/header; updated silently after a manual switch |
-| Cross-session messages | Plain text | `dsh_bridge send` carries `<agent-identity sender name role level session/>` |
+| Cross-session messages | Plain text | `dsh_bridge send`/`reply`/`escalate` carries a readable sender header, `> 来自 **Lead**（主代理 · 项目级）` (legacy XML envelopes are still parsed) |
 | External harness | Separate dsh-bridge CLI | DSH tool `dsh_bridge` + stable CLI `$DSH_HOME/agent-identity/bin/dsh-bridge` (and `dsh-brief`) |
 | Cost gate | Scattered scripts/old `cost-gate-now`, `gate-clock` | `policy.json` single source: matrix, soft/hard windows, holidays; auto-pause disabled by default; per-turn `[cost-gate]` line |
 | OFF / uninstall | Native behavior | Removes `dsh-bridge` tool/CLI, identity UI, cost-gate prompt block; keeps data by default (`--purge` deletes); returns to native behavior |
@@ -31,8 +31,10 @@ Provides DeepSeek Harness (DSH 0.3.0-rc.4) with per-session identity (Main/Sub, 
 **Capabilities**
 - **Identity & switching**: resolved from runtime headers, git levels, bridge markers, manual/global overrides; header UI badge, manual switching/restore auto.
 - **Dynamic Lead grant**: only effective Main gets the identity/name section and Lead charter on every assembly; nothing static; customizable via `prompts/lead.md`.
-- **Cross-session collaboration**: `dsh_bridge` tool/CLI (list/read/send/create/model/status/wait/raw/brief) carries sender envelopes; dispatch checks the target session against the gate.
-- **Cost gate**: `policy.json` single source; installer generates `$DSH_HOME/cost-gate/{bin,lib}` scripts and manages the `AGENTS.md` block.
+- **Cross-session collaboration & reporting (noise-reduced first)**: the Lead prefers sentinel/watch on handoff or completion markers; the Sub lands results in the handoff/acceptance marker and sends at most one final report per task (a `reply` only as fallback or when explicitly asked), decides small gates itself and records why, and uses `escalate` (`[NEED_LEAD_DECISION]`) only for a major gate affecting follow-up; no multi-message chatter, status pings or `--help`-style noise; **AgentTeams members (or results already delivered via the team/handoff path) must not also send the same report through `dsh_bridge reply`/`escalate` unless the Lead explicitly asks for a bridge copy**. In long turns the Lead holds/waits until verification and sends the Sub a verdict; the Sub keeps its long turn waiting for that verdict (continue only if told to continue, wrap up when accepted/settled). `dsh_bridge` tool/CLI (list/read/send/reply/escalate/create/model/status/wait/raw/brief) carries readable sender headers; `reply` reports to the Lead/creator or last contact, `escalate` prepends `[NEED_LEAD_DECISION]` to the body; both skip the dispatch gate so reports and major gates reach the Lead. `send` still checks the target session against the gate. The sidecar `$DSH_HOME/agent-identity/links.json` records `lead`/`lastInbound` (atomic, fail-soft).
+- **Cross-session delivery, presentation and waiting (v0.0.4, experimental)**: prefers Host-native delivery (`agents.get` / `sessionController.resolveAgent` with `agent.steer()` interrupt by default; falls back to `agent.followup` only when the Host agent lacks `steer`) and falls back to RPC `session/prompt mode:'steer'` when unavailable; all cross-session messages (Main→Sub, Main→Main, Sub→Main feedback) interrupt by default and never wait for the target turn to end; Main→Sub arrives as a plain user bubble (identity header stripped, `source={kind:'user',form:'user'}`), while Sub→Main keeps the readable header with `source={kind:'dsh-bridge',form:'relay',senderSessionId,senderRole:'sub'}` (the UI's unknown-kind default shows the request bubble "收到执行请求" plus the source session); the external CLI prefers `POST /agent-identity/bridge/send`; `reply`/`escalate` are idempotently deduplicated within 60 seconds by sender/target/action/text (`delivery-dedup.json`); `pending-bridge.json` tracks pending replies/verdicts (12h TTL, startup prune) and participates in long-turn holding through `turnResident.registerHoldProbe('dsh-bridge')` (`notifyHoldChanged` is optional); all tool results are lossless JSON (no `undefined`).
+- **Cost gate**: `policy.json` single source; installer generates `$DSH_HOME/cost-gate/{bin,lib}` scripts, manages the `AGENTS.md` cost-gate block, and installs the bundled `skills/cost-gate/SKILL.md` at `$DSH_HOME/skills/cost-gate/` (edit-protected: unedited copies sync on upgrade, user edits are preserved with a warning).
+- **Default role prompts**: the built-in Lead charter requires acceptance criteria/evidence, prefers sentinel/watch on handoff/completion markers, holds/waits in the long turn until verification and replies to the Sub with a verdict (continue/wrap up), restricts `[NEED_LEAD_DECISION]` to major gates, and forbids a second bridge report when an AgentTeams result was already delivered via the team/handoff path; the built-in Sub charter lands results in the handoff/acceptance marker, sends at most one final report per task (one `reply` only as a fallback or when explicitly asked; AgentTeams members/team-delivered results must not also `dsh_bridge reply`/`escalate` unless the Lead asks for a bridge copy), decides small gates itself and records why, escalates only major gates (`[NEED_LEAD_DECISION]`), and keeps its long turn waiting for the verdict.
 - **Strict delegation (optional)**: off by default; when on, blocks write/execute tools for effective Main inside configured workspace subtrees; protected tools never blocked.
 
 **Boundaries and scope**
@@ -58,7 +60,7 @@ Expected: the first command only prints the plan; the second writes everything u
 ### 2. Real installation
 
 > [!IMPORTANT]
-> Installation writes to the real profile, `$DSH_HOME` and the plugin bundle; back up first, confirm no active sessions/long turns, and run only with explicit approval. `dsh web` restart is done by the user/host; refresh the browser afterwards. It writes: `$DSH_HOME/AGENTS.md` (cost-gate block only), `$DSH_HOME/agent-identity/` (policy, prompts, bin wrappers, logs, backup), `$DSH_HOME/cost-gate/{bin,lib,policy.json symlink}`, and adds the bundle to the profile (`--install-plugin`).
+> Installation writes to the real profile, `$DSH_HOME` and the plugin bundle; back up first, confirm no active sessions/long turns, and run only with explicit approval. `dsh web` restart is done by the user/host; refresh the browser afterwards. It writes: `$DSH_HOME/AGENTS.md` (cost-gate block + rules block), `$DSH_HOME/agent-identity/` (policy, prompts, links, records, bin wrappers, logs, backup), `$DSH_HOME/skills/cost-gate/SKILL.md`, `$DSH_HOME/cost-gate/{bin,lib,policy.json symlink}`, and adds the bundle to the profile (`--install-plugin`).
 
 ```bash
 bash scripts/install.sh --dry-run        # preflight: print paths to write/back up
@@ -92,15 +94,41 @@ bash ~/.dsh/cost-gate/bin/cost_gate.sh --reason "…"     # post-work gate (bloc
 Full reference: **[docs/CONFIGURATION.md](https://github.com/Turroise/dsh-agent-identity/blob/main/docs/CONFIGURATION.md)** (Chinese: [docs/CONFIGURATION.zh.md](https://github.com/Turroise/dsh-agent-identity/blob/main/docs/CONFIGURATION.zh.md)).
 
 - **Identity**: priority `globalOverride > manual > bridge(Sub) > runtime(origin=subagent or delegationDepth>0 → Sub) > side/rewind inherit > normal session (Main) > unknown`; project/task is decided by the nearest `.git` root and true subdirectories; cross-session messages carry the identity envelope.
-- **Role prompts**: default `$DSH_HOME/agent-identity/prompts/{lead,sub}.md` (official templates under `prompts/official/`, downloadable); priority `policy.prompts.*` (external paths) > managed files > built-in default (Sub empty); read on every assembly; edited files are never overwritten on upgrade, unedited files sync with official, missing files are recreated; uninstall keeps them by default, only `--purge` deletes; never written to history/`AGENTS.md`.
+- **Role prompts**: default `$DSH_HOME/agent-identity/prompts/{lead,sub}.md` (official templates under `prompts/official/`, downloadable); priority `policy.prompts.*` (external paths) > managed files > built-in default; both Lead and Sub defaults are non-empty (Lead: sentinel/handoff first, long-turn hold/wait until verdict; Sub: handoff-first, at most one summary, small gates self-decided, major-gate `[NEED_LEAD_DECISION]`, wait-for-verdict semantics); read on every assembly; edited files are never overwritten on upgrade, unedited files sync with official, missing files are recreated; uninstall keeps them by default, only `--purge` deletes; never written to history/`AGENTS.md`.
 - **Strict delegation**: off by default; `policy.delegation={strict,strictWorkspaces,blockedTools}`; default blocked `write/edit/apply_patch/bash/run_code`; delegation/communication/read/identity/team/task-board/schedule tools are protected and never blocked; effective Main only, Sub immune, realpath subtree matching, hot reload; **Main cannot run bash under strict** (read-only commands cannot be determined statically). Settings fields: `identity.lead.charterEnabled`, `identity.toastWarnings`, `gate.enabled`, `delegation.strict`, `delegation.strictWorkspaces`; research: [STRICT_DELEGATION_RESEARCH](https://github.com/Turroise/dsh-agent-identity/blob/main/docs/STRICT_DELEGATION_RESEARCH.md).
-- **Cost gate**: single source `$DSH_HOME/agent-identity/policy.json` (compat symlink `$DSH_HOME/cost-gate/policy.json`); a/b/d/f/h bypass, c/e/g gated (Main/project exempt, `local-*` never gated); soft windows 08:40–09:00/13:40–14:00, hard windows 09:00–12:00/14:00–18:00 (Mon–Fri, Beijing time), weekends and announced/holiday windows (`low-price-windows.txt` + cost-meter) are cheap; per-turn `[cost-gate]` line; `AGENTS.md` gets only the cost-gate block; default `gate.autoPause.enabled=false`; scripts in `$DSH_HOME/cost-gate/bin/{enter_cheap.sh,cost_gate.sh,gated_run.sh,cost_gate_status.sh}`.
-- **External harness & engineering advice**: the `dsh_bridge` tool is available in DSH sessions; the CLI is installed at **`$DSH_HOME/agent-identity/bin/dsh-bridge`** (usually `~/.dsh/agent-identity/bin/dsh-bridge`; same directory holds `dsh-brief`/`agent-identity`). Give that absolute path to a model in another harness (`list --json`, `send <sid> "…"`, `create --cwd <dir>` defaults to Sub, `wait`, `brief`); stop using it after uninstall; reinstalling restores it. Prefer `.git` for project/task management and keep workspace paths mapped 1:1 to real directories.
+- **Cost gate**: single source `$DSH_HOME/agent-identity/policy.json` (compat symlink `$DSH_HOME/cost-gate/policy.json`); a/b/d/f/h bypass, c/e/g gated (Main/project exempt, `local-*` never gated); soft windows 08:40–09:00/13:40–14:00, hard windows 09:00–12:00/14:00–18:00 (Mon–Fri, Beijing time), weekends and announced/holiday windows (`low-price-windows.txt` + cost-meter) are cheap; per-turn `[cost-gate]` line; `AGENTS.md` gets the cost-gate block (strippable by metered-strip) and a rules block that is not stripped; procedures live in the installed `cost-gate` skill; default `gate.autoPause.enabled=false`; scripts in `$DSH_HOME/cost-gate/bin/{enter_cheap.sh,cost_gate.sh,gated_run.sh,cost_gate_status.sh}`.
+- **External harness & engineering advice**: the `dsh_bridge` tool is available in DSH sessions; the CLI is installed at **`$DSH_HOME/agent-identity/bin/dsh-bridge`** (usually `~/.dsh/agent-identity/bin/dsh-bridge`; same directory holds `dsh-brief`/`agent-identity`). Give that absolute path to a model in another harness (`list --json`, `send <sid> "…"`, `reply "…"`, `escalate "…"`, `create --cwd <dir>` defaults to Sub, `wait`, `brief`; `reply`/`escalate` need `--from-session` or `DSH_SESSION_ID` to auto-resolve the target); stop using it after uninstall; reinstalling restores it. Prefer `.git` for project/task management and keep workspace paths mapped 1:1 to real directories.
+
+### 5. v0.0.4 experimental changes and rollback
+
+This release (together with the 0.0.3 prompt, skill and identity-header changes) ships experimental message delivery/waiting behavior, enabled by default and rollback-able as follows:
+
+- **Message presentation experiment**: Main→Sub arrives as a plain user bubble with the identity header stripped; Sub→Main keeps the readable header `> 来自 **Member**（子代理 · 任务级）` with `source.kind='dsh-bridge'`/`form='relay'`, so the UI's unknown-kind default renders the request bubble "收到执行请求" (from the source session); the RPC fallback hardcodes `source.kind='user'|'retry'`.
+- **Host-native delivery and external route**: the `dsh_bridge` tool and `POST /agent-identity/bridge/send` prefer Host-native delivery (live agent, or `sessionController.resolveAgent` for a cold session); **all cross-session messages (Main→Sub, Main→Main, Sub→Main feedback) use `agent.steer()` interrupt by default** and never wait for the target turn to end; only when the Host agent has no `steer` method does it fall back to `agent.followup`; when the service is unavailable it falls back to RPC `session/prompt` (always `mode:'steer'`). The CLI's `send`/`reply`/`escalate` call that route first and fall back to direct RPC only on 404/unavailable; `--steer` remains accepted solely for legacy callers (steer is already the default).
+- **Idempotent dedup and pending sidecar**: `reply`/`escalate` deduplicate within a 60-second window by `sha256(sender|target|action|text)` (`$DSH_HOME/agent-identity/delivery-dedup.json`); `pending-bridge.json` tracks pending replies/verdicts (default 12h TTL, `DSH_AGENT_IDENTITY_PENDING_TTL_MS` override; expired/non-live sessions pruned on startup) and holds long turns through `turnResident.registerHoldProbe('dsh-bridge')`; `notifyHoldChanged` is optional.
+- **dsh-longer-turn version contract**: 0.1.1 adds `dsh-bridge` to the async-wake source allowlist, treats `probe:dsh-bridge` as an owned hold, and offers `notifyHoldChanged(sessionId)` for immediate recheck/wake; 0.1.0 has neither notify nor the allowlist, so releasing a hold relies on the 30-second recheck (`TR_WAIT_RECHECK_MS`) or the next delivery.
+- **Feedback-path noise reduction**: the Lead prefers sentinel/watch on handoff/completion markers; the Sub sends at most one final report per task (`reply` only as fallback or when explicitly asked), and AgentTeams members or results already delivered via the team/handoff path do not double-send; only major gates use `escalate` (`[NEED_LEAD_DECISION]`); long turns hold/wait for the verdict.
+- **Lossless JSON fix**: all tool results pass through `toLossless` (dropping `undefined` fields) so `value is not lossless JSON` cannot occur.
+- **Shipped with 0.0.3**: readable identity header + `links.json` (`lead`/`lastInbound`) for `reply`/`escalate`, bundled `cost-gate` skill install/edit protection, split `AGENTS.md` rules block, and the header switch moved to `conversation.session.header.actions`.
+
+**Rolling back the experimental message delivery**:
+
+```bash
+# Full rollback to the previous release (or git checkout v0.0.2)
+git revert HEAD   # when HEAD is the v0.0.4 release commit
+# Or restore the RPC delivery path only (reload/restart the plugin after editing):
+#   - remove the hostDelivery branch in lib/bridge.js and go back to sendPrompt RPC
+#   - remove the /agent-identity/bridge/send preference in bin/dsh-bridge.mjs
+#   - optionally delete runtime sidecars (recreated on next start):
+rm -f "$DSH_HOME/agent-identity/pending-bridge.json" "$DSH_HOME/agent-identity/delivery-dedup.json"
+```
+
+> After rollback, `send`/`reply`/`escalate` all return to the old RPC `session/prompt` path (`source` is fixed to `user`/`retry`, old behavior defaults to `mode:'queue'` and only `--steer` selects `mode:'steer'`; messages keep the readable identity header). You can restore only the RPC path without uninstalling the plugin or deleting data.
 
 ## Rollback / Uninstall
 
 > [!WARNING]
-> Stop active long turns and sessions before rolling back/uninstalling; do not use only the Plugins page uninstall button instead of `scripts/uninstall.sh` (it does not remove the installer-written `AGENTS.md` block, wrappers or symlink). Covers plugin-written content only; **keeps `$DSH_HOME/agent-identity/` data by default** (policy, registry, logs, backups, custom `prompts/`), and only `--purge` deletes it; restart/refresh the browser. Uninstall removes the `dsh-bridge` tool/CLI, identity UI and prompt block; external harnesses must stop using `dsh-bridge` after uninstall (reinstall restores it). Old `dsh:metered-only` blocks are not managed by this plugin's uninstall.
+> Stop active long turns and sessions before rolling back/uninstalling; do not use only the Plugins page uninstall button instead of `scripts/uninstall.sh` (it does not remove the installer-written `AGENTS.md` blocks, wrappers, symlink or bundled skill). Covers plugin-written content only; **keeps `$DSH_HOME/agent-identity/` data by default** (policy, registry, links, logs, backups, custom `prompts/`), and only `--purge` deletes it; restart/refresh the browser. Uninstall removes the `dsh-bridge` tool/CLI, identity UI, both prompt blocks and the unedited `cost-gate` skill (user-edited skills are preserved with a warning); external harnesses must stop using `dsh-bridge` after uninstall (reinstall restores it). Old `dsh:metered-only` blocks are not managed by this plugin's uninstall.
 
 ```bash
 # Full uninstall (prompt block, wrappers, symlink, plugin package/identity UI and dsh-bridge tool; keeps data)
@@ -109,20 +137,22 @@ bash scripts/uninstall.sh --allow-real-profile --remove-plugin
 bash scripts/uninstall.sh --allow-real-profile
 # Also delete the data directory (prompts/ kept by default; --purge requires typing PURGE and snapshots first):
 bash scripts/uninstall.sh --allow-real-profile --remove-plugin --purge
-# Roll back installer writes from the install backup (does not remove the plugin package):
-bash scripts/rollback.sh --dsh-home "$HOME/.dsh" --allow-real-profile
+# List backup directories first (use the actual name from --list; it may be install-* / uninstall-* etc.):
+bash scripts/rollback.sh --list --dsh-home "$HOME/.dsh"
+# Roll back installer writes from the chosen backup directory (does not remove the plugin package; install-<stamp> shown as an example):
+bash scripts/rollback.sh --backup "$HOME/.dsh/agent-identity/backup/install-<stamp>" --dsh-home "$HOME/.dsh" --allow-real-profile
 ```
 
-Verify: after uninstall the `dsh-agent-identity:cost-gate` block is gone from `$DSH_HOME/AGENTS.md` while the rest (including old `dsh:metered-only` blocks) remains; `$DSH_HOME/agent-identity/bin/` wrappers are removed (data directory deleted with `--purge`); with `--remove-plugin` the plugin list, header/settings UI and `dsh_bridge` tool disappear; restart `dsh web` to apply.
+Verify: after uninstall both `dsh-agent-identity:cost-gate` and `dsh-agent-identity:rules` blocks are gone from `$DSH_HOME/AGENTS.md` while the rest (including old `dsh:metered-only` blocks) remains; the unedited `$DSH_HOME/skills/cost-gate/SKILL.md` is removed; `$DSH_HOME/agent-identity/bin/` wrappers are removed (data directory deleted with `--purge`); with `--remove-plugin` the plugin list, header/settings UI and `dsh_bridge` tool disappear; restart `dsh web` to apply.
 
 ## <details><summary>How it works & compatibility matrix</summary>
 
 ### Architecture
 
-- **Host plugin (`lib/index.js`)**: identity/bridge/policy tools and routes `/agent-identity/{session,policy,settings,workspaces,bridge/create}` (loopback Host only); dynamic `systemPrompt.section` (identity/role/Lead charter, no history writes); injects the `[cost-gate]` line (order 4711); registers shellEnv, `agent/pre-step`/`agent/request` stripping and `dsh-longer-turn` cooperation.
-- **Client UI (`lib/client.js`)**: hooks `conversation.session.header.utilities` and `settings.section`; same-origin HTTP + poll; Chinese/English i18n and `--dsw-*` tokens.
-- **Install/uninstall/rollback**: `install.sh` is dry-run by default (`--allow-real-profile` writes managed block/policy/prompts/scripts/wrappers; optional `--disable-legacy`/`--install-plugin`; never restarts); `uninstall.sh` keeps data by default, `--purge` snapshots then deletes; `rollback.sh` restores from backup.
-- **State**: `$DSH_HOME/agent-identity/{policy.json,registry.json,pending-creates.json,prompts/,logs/,backup/}`; scripts and symlink under `$DSH_HOME/cost-gate/`; prompt block in `$DSH_HOME/AGENTS.md`.
+- **Host plugin (`lib/index.js`)**: identity/bridge/policy tools and routes `/agent-identity/{session,policy,settings,workspaces,bridge/create,bridge/send,bridge/pending,bridge/pending/clear}` (loopback Host only); dynamic `systemPrompt.section` (identity/role/Lead charter, no history writes); injects the `[cost-gate]` line (order 4711); registers shellEnv, `agent/pre-step`/`agent/request` stripping, host-native delivery (`lib/delivery.js`), the pending hold probe (`lib/pending-bridge.js`) and `dsh-longer-turn` cooperation.
+- **Client UI (`lib/client.js`)**: the header switch hooks `conversation.session.header.actions` (order -11, immediately left of the preset label and right of the session title), and settings hook `settings.section`; it matches the preset label's typography (12px / 22px / tertiary gray) while marking the active segment in primary color/opacity 1/500 weight and inactive segments at 0.72 opacity (manual/global badges use secondary color); same-origin HTTP + poll; Chinese/English i18n and `--dsw-*` tokens.
+- **Install/uninstall/rollback**: `install.sh` is dry-run by default (`--allow-real-profile` writes managed block/policy/prompts/scripts/wrappers; optional `--disable-legacy`/`--install-plugin`; never restarts; the original `AGENTS.md` is backed up into the same `install-<stamp>/` via `install-prompt --backup-dir DIR`, which the installer sets to `$BACKUP`); `uninstall.sh` keeps data by default, `--purge` snapshots then deletes; `rollback.sh --list` lists backups and `--backup <dir>` restores from the chosen directory.
+- **State**: `$DSH_HOME/agent-identity/{policy.json,registry.json,links.json,skills.installed.json,pending-creates.json,pending-bridge.json,delivery-dedup.json,prompts/,logs/,backup/}`; bundled skill at `$DSH_HOME/skills/cost-gate/SKILL.md`; scripts and symlink under `$DSH_HOME/cost-gate/`; prompt blocks (cost-gate + rules) in `$DSH_HOME/AGENTS.md`.
 
 ### Compatibility matrix
 
@@ -130,7 +160,7 @@ Verify: after uninstall the `dsh-agent-identity:cost-gate` block is gone from `$
 | --- | --- |
 | DSH | **0.3.0-rc.4** (Node.js ≥ 22, `engines.dsh >=0.3.0-rc.4 <0.4.0`); other versions unverified |
 | Official packages | None replaced/patched (pure bundle + client UI; injects `dsh-client-locale`, `dsh-client-ui-settings`, `dsh-client-ui-conversation`) |
-| Theme / integrations | No hard theme dependency (`--dsw-*` tokens + fallback); optional `dsh-longer-turn` 0.0.9 (auto-degrade), `dsh-cost-meter`, legacy `metered-strip-local` (compatible/idempotent) |
+| Theme / integrations | No hard theme dependency (`--dsw-*` tokens + fallback); optional `dsh-longer-turn` 0.1.1 (`dsh-bridge` source allowlist, `probe:dsh-bridge`, `notifyHoldChanged`; 0.1.0/0.0.9 auto-degrade with a 30s recheck when notify is missing), `dsh-cost-meter`, legacy `metered-strip-local` (compatible/idempotent) |
 | Runtime / install | Node.js ≥ 22; bash; dry-run by default; `--dsh-home DIR --allow-real-profile` isolated trial |
 | Unsupported / unverified | Other DSH major versions; npm auto-publish outside GitHub Actions; full cold-start restart after the import fix; live ≤3-new-session reuse |
 
@@ -145,6 +175,7 @@ Verify: after uninstall the `dsh-agent-identity:cost-gate` block is gone from `$
 - **Old `dsh:metered-only` blocks**: outside this plugin's uninstall management (separate cleanup).
 - **Legacy cost-gate cleanup**: use `--disable-legacy` in old scattered setups; old directories (`~/.dsh/cost-gate/plugin/`, `~/.dsh/gate-clock/`, etc.) need separate cleanup.
 - **Data kept**: default uninstall keeps `$DSH_HOME/agent-identity/` (policy/registry/logs/backups/custom prompts); only `--purge` deletes.
+- **v0.0.4 experimental delivery**: Host-native delivery relies on `agents.get`/`sessionController.resolveAgent` and falls back to RPC when unavailable (a host-available delivery failure does not fall back again); startup pending pruning treats only in-process `agents.get`/`sessions.get` as live, so pending records of cold-but-valid sessions are cleared on hot reload (only the hold marker before that session resumes is affected); dedup covers only `reply`/`escalate` (60s, not `send`), and a skipped duplicate returns `duplicate:true, skipped:true`; `dsh-longer-turn` 0.1.0 lacks `notifyHoldChanged` and the source allowlist, so releasing a hold can take up to 30 seconds (recheck) or the next delivery.
 
 ### Unverified items (offline / shadow / core coverage only; not product failures)
 
@@ -157,7 +188,7 @@ Verify: after uninstall the `dsh-agent-identity:cost-gate` block is gone from `$
 
 - Real profile writes and `dsh web` restarts require explicit user approval; the installer defaults to dry-run; isolated trials write to a separate `DSH_HOME`.
 - The public tree contains no local paths, user/group names, hostnames, session UUIDs or credentials; pre-release scanning covers the current tree and tarball; history is not rewritten.
-- The cost-gate prompt block contains only gate rules (`$DSH_HOME` placeholders); it does not copy other content of the user's `AGENTS.md` or local private data.
+- The prompt blocks (rules + cost-gate) and the bundled `cost-gate` skill contain generic rules only (`$DSH_HOME` placeholders); no hardcoded windows, local paths, local-model details or pause procedures; they do not copy other content of the user's `AGENTS.md` or local private data.
 
 ## License & acknowledgments
 

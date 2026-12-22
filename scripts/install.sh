@@ -13,6 +13,9 @@
 #       $DSH_HOME/agent-identity/prompts/{lead.md,sub.md} (official templates,
 #       .installed.json sha record; user-edited files are never overwritten;
 #       policy.prompts.* explicit external paths are never touched);
+#   2c. install/upgrade-sync the bundled cost-gate skill at
+#       $DSH_HOME/skills/cost-gate/SKILL.md (sha record in
+#       agent-identity/skills.installed.json; user-edited files are preserved);
 #   3. copy the policy-driven cost-gate shell scripts into $DSH_HOME/cost-gate/{bin,lib};
 #   4. install the stable CLI wrapper $DSH_HOME/agent-identity/bin/agent-identity;
 #   5. optional --disable-legacy: add a managed block to the profile patch layer
@@ -24,7 +27,7 @@
 #   --dry-run              force dry-run
 #   --dsh-home DIR         override DSH_HOME (default: $DSH_HOME or ~/.dsh)
 #   --profile NAME         profile name for --disable-legacy (default: $DSH_PROFILE or web)
-#   --no-prompt | --no-prompt-files | --no-policy | --no-scripts | --no-wrapper
+#   --no-prompt | --no-prompt-files | --no-skill | --no-policy | --no-scripts | --no-wrapper
 #   --disable-legacy       add disable block for old cost-gate-now/gate-clock rows
 #   --install-plugin       also run `dsh plugin --profile <p> add <plugin root>`
 #   -h, --help
@@ -34,7 +37,7 @@ set -uo pipefail
 PLUGIN_ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 REAL=0
 FORCE_DRY=0
-DO_PROMPT=1; DO_PROMPT_FILES=1; DO_POLICY=1; DO_SCRIPTS=1; DO_WRAPPER=1
+DO_PROMPT=1; DO_PROMPT_FILES=1; DO_SKILL=1; DO_POLICY=1; DO_SCRIPTS=1; DO_WRAPPER=1
 DISABLE_LEGACY=0
 INSTALL_PLUGIN=0
 PROFILE="${DSH_PROFILE:-web}"
@@ -48,6 +51,7 @@ while [ $# -gt 0 ]; do
     --profile) PROFILE="$2"; shift 2 ;;
     --no-prompt) DO_PROMPT=0; shift ;;
     --no-prompt-files) DO_PROMPT_FILES=0; shift ;;
+    --no-skill) DO_SKILL=0; shift ;;
     --no-policy) DO_POLICY=0; shift ;;
     --no-scripts) DO_SCRIPTS=0; shift ;;
     --no-wrapper) DO_WRAPPER=0; shift ;;
@@ -107,7 +111,7 @@ fi
 # 1) prompt block -------------------------------------------------------------
 if [ "$DO_PROMPT" -eq 1 ]; then
   if [ "$REAL" -eq 1 ]; then
-    "$NODE_BIN" "$CLI" install-prompt --json || { echo "install.sh: install-prompt failed" >&2; exit 1; }
+    "$NODE_BIN" "$CLI" install-prompt --json --backup-dir "$BACKUP" || { echo "install.sh: install-prompt failed" >&2; exit 1; }
   else
     "$NODE_BIN" "$CLI" install-prompt --dry-run --json
   fi
@@ -156,6 +160,19 @@ if [ "$DO_PROMPT_FILES" -eq 1 ]; then
     "$NODE_BIN" "$CLI" install-prompts --json --backup-dir "$BACKUP" || { echo "install.sh: install-prompts failed" >&2; exit 1; }
   else
     "$NODE_BIN" "$CLI" install-prompts --dry-run --json
+  fi
+fi
+
+# 2c) bundled cost-gate skill (user-editable; upgrade-protected) ---------------
+if [ "$DO_SKILL" -eq 1 ]; then
+  if [ ! -f "$PLUGIN_ROOT/skills/cost-gate/SKILL.md" ]; then
+    echo "install.sh: missing bundled skill $PLUGIN_ROOT/skills/cost-gate/SKILL.md" >&2
+    exit 1
+  fi
+  if [ "$REAL" -eq 1 ]; then
+    "$NODE_BIN" "$CLI" install-skill --json --backup-dir "$BACKUP" || { echo "install.sh: install-skill failed" >&2; exit 1; }
+  else
+    "$NODE_BIN" "$CLI" install-skill --dry-run --json
   fi
 fi
 

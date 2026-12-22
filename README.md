@@ -4,16 +4,16 @@
 
 为 DeepSeek Harness（DSH 0.3.0-rc.4）提供会话身份判定（Main/Sub、Lead/Member）、Lead 身份与委派章程动态授予、跨会话派工消息身份信封、`dsh_bridge` 工具/CLI，以及由 `policy.json` 单一真源驱动的成本闸门。
 
-> **当前发布版本：v0.0.2**（2026-12-22）。各版本说明只在 [GitHub Releases](https://github.com/Turroise/dsh-agent-identity/releases) 维护；本仓库不嵌入 changelog（归档见 `docs/releases/`）。
+> **当前发布版本：v0.0.4**（2026-12-23）。各版本说明只在 [GitHub Releases](https://github.com/Turroise/dsh-agent-identity/releases) 维护；本仓库不嵌入 changelog（归档见 `docs/releases/`）。
 
 ## 速览
 
 | 项目 | 值 |
 | --- | --- |
 | DSH 基线 | **0.3.0-rc.4**；不替换/不补丁任何官方包（纯 bundle：`dsh.bundle.patch` + `dsh.client` UI） |
-| 侵入级别 | 写 `$DSH_HOME/AGENTS.md` 成本闸门块、`$DSH_HOME/agent-identity/`（policy/prompts/bin/logs/backup）与 `$DSH_HOME/cost-gate/{bin,lib,policy.json 软链}`；`--install-plugin` 加入 profile bundle；不改全局 DSH 安装；可逆 |
+| 侵入级别 | 写 `$DSH_HOME/AGENTS.md` 成本闸门块 + 通用身份/派工/汇报规则块、`$DSH_HOME/agent-identity/`（policy/prompts/links/skills 记录/bin/logs/backup）、`$DSH_HOME/skills/cost-gate/SKILL.md` 与 `$DSH_HOME/cost-gate/{bin,lib,policy.json 软链}`；`--install-plugin` 加入 profile bundle；不改全局 DSH 安装；可逆 |
 | 隔离试用 | `bash scripts/install.sh --dsh-home /tmp/agent-identity-trial --allow-real-profile`（独立 `DSH_HOME`，不碰真实 profile；默认仅 dry-run） |
-| 可逆性 | 备份 `$DSH_HOME/agent-identity/backup/`；回滚 `bash scripts/rollback.sh --dsh-home "$HOME/.dsh" --allow-real-profile`；卸载 `bash scripts/uninstall.sh --allow-real-profile --remove-plugin`；重启 `dsh web` 由用户执行 |
+| 可逆性 | 备份 `$DSH_HOME/agent-identity/backup/`；回滚先 `bash scripts/rollback.sh --list --dsh-home "$HOME/.dsh"` 查目录，再 `bash scripts/rollback.sh --backup "$HOME/.dsh/agent-identity/backup/install-<stamp>" --dsh-home "$HOME/.dsh" --allow-real-profile`（实际目录名以 `--list` 为准，可为 `install-*`/`uninstall-*` 等）；卸载 `bash scripts/uninstall.sh --allow-real-profile --remove-plugin`；重启 `dsh web` 由用户执行 |
 
 ## Before / After
 
@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | 身份判定 | 无 Main/Sub 概念 | 自动判定 Main/Sub 与 project/task（git 根=project、真子目录=task；runtime `origin=subagent`/`delegationDepth>0`→Sub；bridge 创建默认 Sub；用户新建默认 Main）；UI 手动切换 + 全局覆盖 |
 | Lead 身份 | 所有会话同一提示词 | 仅有效 Main 动态获得 Lead 身份/名称/委派章程；不写历史/`AGENTS.md`/header；手动切换后静默更新 |
-| 跨会话消息 | 纯文本 | `dsh_bridge send` 带 `<agent-identity sender name role level session/>` 信封 |
+| 跨会话消息 | 纯文本 | `dsh_bridge send`/`reply`/`escalate` 带可读身份头 `> 来自 **Lead**（主代理 · 项目级）`（旧 XML 信封仍可解析） |
 | 外部 harness | 独立 dsh-bridge CLI | DSH 工具 `dsh_bridge` + 稳定 CLI `$DSH_HOME/agent-identity/bin/dsh-bridge`（及 `dsh-brief`） |
 | 成本闸门 | 分散脚本/旧 `cost-gate-now`、`gate-clock` | `policy.json` 单一真源：矩阵、软/硬窗、节假日；默认停用自动 pause；每轮注入 `[cost-gate]` 行 |
 | 关闭 / 卸载后 | 原生行为 | 移除 `dsh-bridge` 工具/CLI、身份 UI、成本闸门提示词块；默认保留数据（`--purge` 才删）；回到原生行为 |
@@ -31,8 +31,10 @@
 **能力**
 - **身份与切换**：按 runtime 头、git 层级、bridge 标记、手动/全局覆盖判定；头部 UI 显示徽标，可手动切换/恢复自动。
 - **动态 Lead 授予**：仅有效 Main 每次组装动态加入身份/名称段与 Lead 章程；不写静态上下文；可用 `prompts/lead.md` 自定义。
-- **跨会话协作**：`dsh_bridge` 工具/CLI（list/read/send/create/model/status/wait/raw/brief）带发送者身份信封，派工按目标会话执行闸门检查。
-- **成本闸门**：`policy.json` 唯一真源；安装器生成 `$DSH_HOME/cost-gate/{bin,lib}` 脚本并管理 `AGENTS.md` 成本闸门块。
+- **跨会话协作与汇报（降噪优先）**：Lead 派工优先用哨兵/watch 盯 handoff/完成标记；Sub 完成时把结果落盘 handoff/验收标记并至多发一条汇总（`reply` 为次选/显式要求时），小闸门自决并记录理由，只有影响后续的重大闸门才 `escalate`（`[NEED_LEAD_DECISION]`），不要连续多消息/状态 ping/`--help` 类噪声；**若你是 AgentTeams 成员或结果已通过团队汇报/handoff 路径送达，不要再用 `dsh_bridge reply`/`escalate` 重复发送同一汇报（除非 Lead 明确要求 bridge 副本）；一个任务至多一条最终汇报**；长轮次下 Lead 用 hold/wait 保持到验收并回复 Sub 裁决，Sub 等裁决期间保持长轮次（继续则继续、收口才结束）。`dsh_bridge` 工具/CLI（list/read/send/reply/escalate/create/model/status/wait/raw/brief）带可读发送者身份头；`reply` 向 Lead/创建者或最后联系人汇报，`escalate` 自动在正文前加 `[NEED_LEAD_DECISION]`；二者为保障汇报送达跳过派工闸门。`send` 仍按目标会话执行闸门检查。侧车 `$DSH_HOME/agent-identity/links.json` 记录 `lead`/`lastInbound`（原子写、失败不阻断消息）。
+- **跨会话投递、呈现与等待（v0.0.4 实验性）**：优先经 Host 原生投递（`agents.get` / `sessionController.resolveAgent` + 默认 `agent.steer()` 插话；Host 无 steer 时仅回退 `agent.followup`），不可用时回落 RPC `session/prompt mode:'steer'`；所有跨会话消息（Main→Sub、Main→Main、Sub→Main 反馈）默认插话，不等待目标轮次结束；Main→Sub 为普通用户气泡（去身份头，`source={kind:'user',form:'user'}`），Sub→Main 保留可读身份头并用 `source={kind:'dsh-bridge',form:'relay',senderSessionId,senderRole:'sub'}`（UI 未知 kind 默认显示「收到执行请求」+ 来自会话）；外部 CLI 优先走 `POST /agent-identity/bridge/send`；`reply`/`escalate` 在 60 秒内按同发送者/目标/动作/正文幂等去重（`delivery-dedup.json`）；`pending-bridge.json` 记录待回复/待裁决（12h TTL、启动 prune）并经 `turnResident.registerHoldProbe('dsh-bridge')` 参与长轮次保持（`notifyHoldChanged` 可选）；工具输出统一无损 JSON（无 `undefined`）。
+- **成本闸门**：`policy.json` 唯一真源；安装器生成 `$DSH_HOME/cost-gate/{bin,lib}` 脚本、管理 `AGENTS.md` 成本闸门块，并把随包 `skills/cost-gate/SKILL.md` 安装到 `$DSH_HOME/skills/cost-gate/`（带编辑保护：未编辑随升级同步，用户编辑保留并告警）。
+- **默认角色提示词**：内置 Lead 章程要求派工写明验收标准与证据、优先用哨兵/watch 盯 handoff/完成标记、长轮次 hold/wait 到验收并回复 Sub 裁决（继续/收口），`[NEED_LEAD_DECISION]` 仅用于重大闸门，且 AgentTeams 成员/已通过团队或 handoff 送达的结果不重复走 bridge；内置 Sub 章程要求结果先落盘 handoff/验收标记、至多一条合并 `reply`（次选/显式要求；AgentTeams 成员/已通过团队或 handoff 送达时不再用 `dsh_bridge reply`/`escalate` 双投，除非 Lead 明确要求 bridge 副本）、一个任务至多一条最终汇报、小闸门自决并记录理由、重大闸门才 `escalate`、等裁决期间保持长轮次。
 - **严格委派（可选）**：默认关闭；开启后对指定工作区子树内有效 Main 拦截写入/执行工具；受保护工具永不拦截。
 
 **边界与范围声明**
@@ -58,7 +60,7 @@ bash scripts/install.sh --dsh-home /tmp/agent-identity-trial --allow-real-profil
 ### 2. 真实安装
 
 > [!IMPORTANT]
-> 安装会写入真实 profile、`$DSH_HOME` 与插件 bundle；先备份、确认没有活跃会话/长任务，并仅在明确批准后执行。`dsh web` 重启由用户/宿主执行，之后刷新浏览器。写入：`$DSH_HOME/AGENTS.md`（仅成本闸门块）、`$DSH_HOME/agent-identity/`（policy、prompts、bin wrappers、logs、backup）、`$DSH_HOME/cost-gate/{bin,lib,policy.json 软链}`，并加入 profile（`--install-plugin`）。
+> 安装会写入真实 profile、`$DSH_HOME` 与插件 bundle；先备份、确认没有活跃会话/长任务，并仅在明确批准后执行。`dsh web` 重启由用户/宿主执行，之后刷新浏览器。写入：`$DSH_HOME/AGENTS.md`（成本闸门块 + 规则块）、`$DSH_HOME/agent-identity/`（policy、prompts、links、records、bin wrappers、logs、backup）、`$DSH_HOME/skills/cost-gate/SKILL.md`、`$DSH_HOME/cost-gate/{bin,lib,policy.json 软链}`，并加入 profile（`--install-plugin`）。
 
 ```bash
 bash scripts/install.sh --dry-run        # 预检：打印将写入/备份的路径
@@ -92,15 +94,41 @@ bash ~/.dsh/cost-gate/bin/cost_gate.sh --reason "…"     # 收工闸门（仅�
 完整说明见 **[docs/CONFIGURATION.zh.md](https://github.com/Turroise/dsh-agent-identity/blob/main/docs/CONFIGURATION.zh.md)**（English: [docs/CONFIGURATION.md](https://github.com/Turroise/dsh-agent-identity/blob/main/docs/CONFIGURATION.md)）。
 
 - **身份**：优先级 `globalOverride > manual > bridge(Sub) > runtime(origin=subagent 或 delegationDepth>0→Sub) > side/rewind 继承 > 普通会话(Main) > unknown`；project/task 由最近 `.git` 根与真子目录判定；跨会话消息带身份信封。
-- **角色提示词**：默认 `$DSH_HOME/agent-identity/prompts/{lead,sub}.md`（官方模板 `prompts/official/` 可下载）；优先级 `policy.prompts.*`（外部路径）> 受管文件 > 内置默认（Sub 空）；每次组装热读；编辑过的升级永不覆盖、未编辑的随官方同步、缺失补装；卸载默认保留，`--purge` 才删；不写入历史/`AGENTS.md`。
+- **角色提示词**：默认 `$DSH_HOME/agent-identity/prompts/{lead,sub}.md`（官方模板 `prompts/official/` 可下载）；优先级 `policy.prompts.*`（外部路径）> 受管文件 > 内置默认；每次组装热读；Lead/Sub 默认均非空（Lead 含哨兵/handoff 优先与长轮次 hold/wait 裁决语义；Sub 含 handoff 优先、至多一条汇总、小闸门自决、重大闸门 `[NEED_LEAD_DECISION]` 与等裁决语义）；编辑过的升级永不覆盖、未编辑的随官方同步、缺失补装；卸载默认保留，`--purge` 才删；不写入历史/`AGENTS.md`。
 - **严格委派**：默认关；`policy.delegation={strict,strictWorkspaces,blockedTools}`，默认禁止 `write/edit/apply_patch/bash/run_code`；委派/通信/读取/身份/团队/看板/日程等受保护工具永不拦；仅有效 Main、Sub 免疫、realpath 子树匹配、热生效；**strict 下 Main 不能跑 bash**（无法静态判只读）。设置页字段：`identity.lead.charterEnabled`、`identity.toastWarnings`、`gate.enabled`、`delegation.strict`、`delegation.strictWorkspaces`；调研见 [STRICT_DELEGATION_RESEARCH](https://github.com/Turroise/dsh-agent-identity/blob/main/docs/STRICT_DELEGATION_RESEARCH.md)。
-- **成本闸门**：唯一真源 `$DSH_HOME/agent-identity/policy.json`（兼容软链 `$DSH_HOME/cost-gate/policy.json`）；a/b/d/f/h 不过闸、c/e/g 过闸（Main/project 豁免，`local-*` 不过闸）；软窗 08:40–09:00/13:40–14:00，硬窗 09:00–12:00/14:00–18:00（周一至周五，北京时间），周末与公告/节假日（`low-price-windows.txt` + cost-meter）低价；每轮注入 `[cost-gate]` 行；`AGENTS.md` 仅写成本闸门块；默认 `gate.autoPause.enabled=false`；脚本在 `$DSH_HOME/cost-gate/bin/{enter_cheap.sh,cost_gate.sh,gated_run.sh,cost_gate_status.sh}`。
-- **外部 harness 与工程建议**：`dsh_bridge` 工具在 DSH 会话可用；CLI 安装在 **`$DSH_HOME/agent-identity/bin/dsh-bridge`**（通常 `~/.dsh/agent-identity/bin/dsh-bridge`，同目录有 `dsh-brief`/`agent-identity`）；把该绝对路径告诉其他 harness 的模型即可（`list --json`、`send <sid> "…"`、`create --cwd <dir>` 默认 Sub、`wait`、`brief`）；卸载后须停用，重装恢复。建议用 `.git` 管理 project/task、工作区路径与实际目录一一对应。
+- **成本闸门**：唯一真源 `$DSH_HOME/agent-identity/policy.json`（兼容软链 `$DSH_HOME/cost-gate/policy.json`）；a/b/d/f/h 不过闸、c/e/g 过闸（Main/project 豁免，`local-*` 不过闸）；软窗 08:40–09:00/13:40–14:00，硬窗 09:00–12:00/14:00–18:00（周一至周五，北京时间），周末与公告/节假日（`low-price-windows.txt` + cost-meter）低价；每轮注入 `[cost-gate]` 行；`AGENTS.md` 写成本闸门块（可被 metered-strip 剥离）与不参与剥离的规则块；操作细节放在安装的 `cost-gate` skill；默认 `gate.autoPause.enabled=false`；脚本在 `$DSH_HOME/cost-gate/bin/{enter_cheap.sh,cost_gate.sh,gated_run.sh,cost_gate_status.sh}`。
+- **外部 harness 与工程建议**：`dsh_bridge` 工具在 DSH 会话可用；CLI 安装在 **`$DSH_HOME/agent-identity/bin/dsh-bridge`**（通常 `~/.dsh/agent-identity/bin/dsh-bridge`，同目录有 `dsh-brief`/`agent-identity`）；把该绝对路径告诉其他 harness 的模型即可（`list --json`、`send <sid> "…"`、`reply "…"`、`escalate "…"`、`create --cwd <dir>` 默认 Sub、`wait`、`brief`；`reply`/`escalate` 需 `--from-session` 或 `DSH_SESSION_ID` 才能自动解析目标）；卸载后须停用，重装恢复。建议用 `.git` 管理 project/task、工作区路径与实际目录一一对应。
+
+### 5. v0.0.4 实验性改动与回滚
+
+本版（连同 0.0.3 的提示词、技能与身份头改动）在消息投递与等待上带有实验性行为，默认随包启用，可按需回滚：
+
+- **消息呈现实验**：Main→Sub 以普通用户气泡送达并去掉身份头；Sub→Main 保留可读头 `> 来自 **Member**（子代理 · 任务级）`，`source.kind='dsh-bridge'`/`form='relay'`，UI 未知 kind 显示「收到执行请求」（来自会话）；RPC 回退路径写死 `source.kind='user'|'retry'`。
+- **Host 原生投递与外部路由**：`dsh_bridge` 工具与 `POST /agent-identity/bridge/send` 优先走 Host 原生投递（live agent，或 `sessionController.resolveAgent` 恢复冷会话）；**所有跨会话消息（Main→Sub、Main→Main、Sub→Main 反馈）默认用 `agent.steer()` 插话**，不等待目标轮次结束；仅当 Host agent 没有 `steer` 方法时回退 `agent.followup`；服务不可用时回落 RPC `session/prompt`（始终 `mode:'steer'`）。CLI 的 `send`/`reply`/`escalate` 先调用该路由，404/不可用才回落直连 RPC；`--steer` 仅保留兼容旧调用（默认已是 steer）。
+- **幂等去重与 pending sidecar**：`reply`/`escalate` 在 60 秒窗口内按 `sha256(sender|target|action|text)` 去重（`$DSH_HOME/agent-identity/delivery-dedup.json`）；`pending-bridge.json` 记录待回复/待裁决（默认 12h TTL，`DSH_AGENT_IDENTITY_PENDING_TTL_MS` 可调；启动时 prune 过期或非存活会话），经 `turnResident.registerHoldProbe('dsh-bridge')` 参与长轮次保持；`notifyHoldChanged` 为可选调用。
+- **dsh-longer-turn 版本契约**：0.1.1 将 `dsh-bridge` 纳入异步唤醒 source 白名单、`probe:dsh-bridge` 视为 owned hold，并提供 `notifyHoldChanged(sessionId)` 立即重检/唤醒；0.1.0 无 notify 与白名单，清空 pending 后由 30 秒 recheck（`TR_WAIT_RECHECK_MS`）或下一次投递解除保持。
+- **反馈路径降噪**：Lead 派工优先哨兵/watch 盯 handoff/完成标记；Sub 一个任务至多一条最终汇报（`reply` 为次选/显式要求），AgentTeams 成员或已由团队/handoff 路径送达时不双投；仅重大闸门 `escalate`（`[NEED_LEAD_DECISION]`）；长轮次 hold/wait 到裁决。
+- **无损 JSON 修复**：所有工具返回经 `toLossless` 处理（丢弃 `undefined` 字段），避免 `value is not lossless JSON`。
+- **0.0.3 同批改动**：可读身份头 + `links.json`（`lead`/`lastInbound`）支撑 `reply`/`escalate`、随包 `cost-gate` skill 安装与编辑保护、`AGENTS.md` 规则块拆分、头部开关改挂 `conversation.session.header.actions`。
+
+**回滚实验性消息投递**：
+
+```bash
+# 整批回滚到上一版本（或 git checkout v0.0.2）
+git revert HEAD   # HEAD 为 v0.0.4 发布提交时
+# 或只恢复 RPC 投递路径（改代码后重启/重载插件）：
+#   - 去掉 lib/bridge.js 使用 hostDelivery 的分支，改回 sendPrompt RPC
+#   - 移除 bin/dsh-bridge.mjs 的 /agent-identity/bridge/send 优先路由
+#   - 可选删除运行态 sidecar（下次启动重建）：
+rm -f "$DSH_HOME/agent-identity/pending-bridge.json" "$DSH_HOME/agent-identity/delivery-dedup.json"
+```
+
+> 回滚后 `send`/`reply`/`escalate` 均回落到旧 RPC `session/prompt`（source 固定为 `user`/`retry`，按旧行为默认 `mode:'queue'`、`--steer` 才 `mode:'steer'`，消息仍带可读身份头）；可只恢复 RPC 路径而不卸载插件、不删数据。
 
 ## 回滚 / 卸载
 
 > [!WARNING]
-> 回滚/卸载前先停止活跃长任务与会话；不要只用 Plugins 页面卸载按钮替代 `scripts/uninstall.sh`（不会移除安装器写入的 `AGENTS.md` 块、wrappers 与软链）。只覆盖本插件写入内容；**默认保留 `$DSH_HOME/agent-identity/` 数据**（policy、registry、logs、backups、自定义 `prompts/`），仅 `--purge` 才删；需重启/刷新浏览器。卸载会移除 `dsh-bridge` 工具/CLI 与身份 UI、提示词块；外部 harness 卸载后须停用 `dsh-bridge`（重装可恢复）。旧 `dsh:metered-only` 块不归本插件 uninstall 管理。
+> 回滚/卸载前先停止活跃长任务与会话；不要只用 Plugins 页面卸载按钮替代 `scripts/uninstall.sh`（不会移除安装器写入的 `AGENTS.md` 块、wrappers、软链与随包 skill）。只覆盖本插件写入内容；**默认保留 `$DSH_HOME/agent-identity/` 数据**（policy、registry、links、logs、backups、自定义 `prompts/`），仅 `--purge` 才删；需重启/刷新浏览器。卸载会移除 `dsh-bridge` 工具/CLI 与身份 UI、两个提示词块、未编辑的 `cost-gate` skill（用户编辑过的 skill 保留并告警）；外部 harness 卸载后须停用 `dsh-bridge`（重装可恢复）。旧 `dsh:metered-only` 块不归本插件 uninstall 管理。
 
 ```bash
 # 完整卸载（提示词块、wrappers、软链、插件包/身份 UI 与 dsh-bridge 工具；保留数据）
@@ -109,20 +137,22 @@ bash scripts/uninstall.sh --allow-real-profile --remove-plugin
 bash scripts/uninstall.sh --allow-real-profile
 # 连同数据目录删除（默认保留 prompts/；--purge 需输入 PURGE 二次确认并先快照）：
 bash scripts/uninstall.sh --allow-real-profile --remove-plugin --purge
-# 从 install backup 回滚安装器写入（不卸载插件包）：
-bash scripts/rollback.sh --dsh-home "$HOME/.dsh" --allow-real-profile
+# 先列出备份目录（实际目录名以 --list 为准，可为 install-* / uninstall-* 等）：
+bash scripts/rollback.sh --list --dsh-home "$HOME/.dsh"
+# 指定备份目录回滚安装器写入（不卸载插件包；示例为 install-<stamp>）：
+bash scripts/rollback.sh --backup "$HOME/.dsh/agent-identity/backup/install-<stamp>" --dsh-home "$HOME/.dsh" --allow-real-profile
 ```
 
-验证：卸载后 `$DSH_HOME/AGENTS.md` 的 `dsh-agent-identity:cost-gate` 块消失且其余内容（含旧 `dsh:metered-only` 块）保留；`$DSH_HOME/agent-identity/bin/` wrappers 移除（`--purge` 时数据目录删除）；`--remove-plugin` 后插件列表、头部/设置页 UI 与 `dsh_bridge` 工具消失；重启 `dsh web` 生效。
+验证：卸载后 `$DSH_HOME/AGENTS.md` 的 `dsh-agent-identity:cost-gate` 与 `dsh-agent-identity:rules` 块消失且其余内容（含旧 `dsh:metered-only` 块）保留；未编辑的 `$DSH_HOME/skills/cost-gate/SKILL.md` 移除；`$DSH_HOME/agent-identity/bin/` wrappers 移除（`--purge` 时数据目录删除）；`--remove-plugin` 后插件列表、头部/设置页 UI 与 `dsh_bridge` 工具消失；重启 `dsh web` 生效。
 
 ## <details><summary>工作原理与兼容矩阵</summary>
 
 ### 架构
 
-- **Host 插件（`lib/index.js`）**：身份/桥接/策略工具与路由 `/agent-identity/{session,policy,settings,workspaces,bridge/create}`（仅本机 Host）；动态 `systemPrompt.section`（身份/角色/Lead 章程，不写历史）；注入 `[cost-gate]` 行（order 4711）；注册 shellEnv、`agent/pre-step`/`agent/request` 剥离与 `dsh-longer-turn` 协作。
-- **客户端 UI（`lib/client.js`）**：挂 `conversation.session.header.utilities` 与 `settings.section`；同源 HTTP + 轮询；中英 i18n 与 `--dsw-*` token。
-- **安装/卸载/回滚**：`install.sh` 默认 dry-run（`--allow-real-profile` 才写 managed block/policy/prompts/脚本/wrappers，可选 `--disable-legacy`/`--install-plugin`，不重启）；`uninstall.sh` 默认保留数据、`--purge` 先快照再删；`rollback.sh` 从备份恢复。
-- **状态**：`$DSH_HOME/agent-identity/{policy.json,registry.json,pending-creates.json,prompts/,logs/,backup/}`；脚本与软链在 `$DSH_HOME/cost-gate/`；提示词块在 `$DSH_HOME/AGENTS.md`。
+- **Host 插件（`lib/index.js`）**：身份/桥接/策略工具与路由 `/agent-identity/{session,policy,settings,workspaces,bridge/create,bridge/send,bridge/pending,bridge/pending/clear}`（仅本机 Host）；动态 `systemPrompt.section`（身份/角色/Lead 章程，不写历史）；注入 `[cost-gate]` 行（order 4711）；注册 shellEnv、`agent/pre-step`/`agent/request` 剥离、原生投递（`lib/delivery.js`）、pending hold probe（`lib/pending-bridge.js`）与 `dsh-longer-turn` 协作。
+- **客户端 UI（`lib/client.js`）**：头部开关挂 `conversation.session.header.actions`（order -11，紧邻 preset 标签左侧、标题右侧），设置页挂 `settings.section`；外观与 preset 标签对齐（12px / 22px / tertiary 灰），当前选中项为 primary 色/不透明/500 字重，未选中项 0.72 透明度，手动/全局徽标用 secondary 色；同源 HTTP + 轮询；中英 i18n 与 `--dsw-*` token。
+- **安装/卸载/回滚**：`install.sh` 默认 dry-run（`--allow-real-profile` 才写 managed block/policy/prompts/脚本/wrappers，可选 `--disable-legacy`/`--install-plugin`，不重启；`AGENTS.md` 原件也备份进同一个 `install-<stamp>/`，由 `install-prompt --backup-dir DIR` 传入 `$BACKUP`）；`uninstall.sh` 默认保留数据、`--purge` 先快照再删；`rollback.sh --list` 列出备份、`--backup <dir>` 从指定目录恢复。
+- **状态**：`$DSH_HOME/agent-identity/{policy.json,registry.json,links.json,skills.installed.json,pending-creates.json,pending-bridge.json,delivery-dedup.json,prompts/,logs/,backup/}`；随包 skill 安装到 `$DSH_HOME/skills/cost-gate/SKILL.md`；脚本与软链在 `$DSH_HOME/cost-gate/`；提示词块（cost-gate + rules）在 `$DSH_HOME/AGENTS.md`。
 
 ### 兼容矩阵
 
@@ -130,7 +160,7 @@ bash scripts/rollback.sh --dsh-home "$HOME/.dsh" --allow-real-profile
 | --- | --- |
 | DSH | **0.3.0-rc.4**（Node.js ≥ 22，`engines.dsh >=0.3.0-rc.4 <0.4.0`）；其他版本未验证 |
 | 官方包 | 无替换/补丁（纯 bundle + 客户端 UI；inject `dsh-client-locale`、`dsh-client-ui-settings`、`dsh-client-ui-conversation`） |
-| 主题 / 集成 | 无强制主题（`--dsw-*` token + fallback）；可选 `dsh-longer-turn` 0.0.9（未装降级）、`dsh-cost-meter`、旧 `metered-strip-local`（兼容幂等） |
+| 主题 / 集成 | 无强制主题（`--dsw-*` token + fallback）；可选 `dsh-longer-turn` 0.1.1（`dsh-bridge` source 白名单、`probe:dsh-bridge`、`notifyHoldChanged`；0.1.0/0.0.9 自动降级，notify 缺失时 30s recheck）、`dsh-cost-meter`、旧 `metered-strip-local`（兼容幂等） |
 | 运行时 / 安装 | Node.js ≥ 22；bash；默认 dry-run；`--dsh-home DIR --allow-real-profile` 隔离试用 |
 | 不支持 / 未验证 | 其他 DSH 大版本；非 GitHub Actions 的 npm 自动发布；修复后的完整冷启动重启复验；真机 ≤3 新会话复用 |
 
@@ -145,6 +175,7 @@ bash scripts/rollback.sh --dsh-home "$HOME/.dsh" --allow-real-profile
 - **旧 `dsh:metered-only` 块**：不归本插件 uninstall 管理（后续单独清理）。
 - **旧 cost-gate 清理**：旧分散环境用 `--disable-legacy`；旧目录（`~/.dsh/cost-gate/plugin/`、`~/.dsh/gate-clock/` 等）需单独清理。
 - **数据保留**：默认卸载保留 `$DSH_HOME/agent-identity/`（policy/registry/logs/backups/自定义 prompts）；仅 `--purge` 删除。
+- **v0.0.4 实验性投递**：Host 原生投递依赖 `agents.get`/`sessionController.resolveAgent`，服务不可用时自动回落 RPC（Host 可用但投递失败则不重复回退）；pending 启动 prune 仅把进程内 `agents.get`/`sessions.get` 视为存活，热重载时冷但未废弃会话的 pending 记录会被清掉（仅影响该会话 resume 前的 hold 标记）；去重仅覆盖 `reply`/`escalate`（60s，`send` 不去重），重复被跳过时返回 `duplicate:true, skipped:true`；`dsh-longer-turn` 0.1.0 缺少 `notifyHoldChanged` 与 source 白名单，清空 pending 后最多等待 30 秒 recheck 或下一次投递解除保持。
 
 ### 未真机项（仅离线 / shadow / core 覆盖，不是产品失败）
 
@@ -157,7 +188,7 @@ bash scripts/rollback.sh --dsh-home "$HOME/.dsh" --allow-real-profile
 
 - 真实 profile 写入与 `dsh web` 重启需用户显式批准；安装器默认 dry-run，隔离试用写独立 `DSH_HOME`。
 - 公共树不含本机路径、用户名/组名、主机名、session UUID 或凭据；发布前扫描当前树与 tarball；旧历史不改写。
-- 成本闸门提示词块仅含闸门规则（`$DSH_HOME` 占位）；不复制用户 `AGENTS.md` 其他内容或本机隐私。
+- 提示词块（规则块 + 成本闸门块）与随包 `cost-gate` skill 仅含通用规则（`$DSH_HOME` 占位），不写死时间窗/本机路径/本地模型/暂停细节；不复制用户 `AGENTS.md` 其他内容或本机隐私。
 
 ## 许可证与致谢
 

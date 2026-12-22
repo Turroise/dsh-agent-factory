@@ -10,6 +10,9 @@
 #   - removes ONLY the managed block <!-- dsh-agent-identity:cost-gate:begin/end -->
 #     from $DSH_HOME/AGENTS.md (the old <!-- dsh:metered-only --> blocks and all
 #     other user content are NOT touched; a backup is written first);
+#   - removes the plugin-managed rules block <!-- dsh-agent-identity:rules:begin/end -->;
+#   - removes the bundled cost-gate skill $DSH_HOME/skills/cost-gate/SKILL.md
+#     unless the user edited it (edited copies are preserved with a warning);
 #   - removes generated CLI wrappers in $DSH_HOME/agent-identity/bin/
 #     (agent-identity, dsh-bridge, dsh-brief);
 #   - removes the compat symlink $DSH_HOME/cost-gate/policy.json if it points to
@@ -31,14 +34,14 @@
 #     (outside the deleted directory) first (policy/registry/AGENTS.md + prompts/).
 #
 # Options: --allow-real-profile | --dry-run | --dsh-home DIR | --profile NAME
-#          --no-prompt | --no-wrapper | --keep-legacy-block | --remove-plugin
+#          --no-prompt | --no-skill | --no-wrapper | --keep-legacy-block | --remove-plugin
 #          --purge | -h/--help
 # ============================================================================
 set -uo pipefail
 
 PLUGIN_ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 REAL=0; FORCE_DRY=0
-DO_PROMPT=1; DO_WRAPPER=1; REMOVE_LEGACY_BLOCK=1; REMOVE_PLUGIN=0; PURGE=0
+DO_PROMPT=1; DO_SKILL=1; DO_WRAPPER=1; REMOVE_LEGACY_BLOCK=1; REMOVE_PLUGIN=0; PURGE=0
 PROFILE="${DSH_PROFILE:-web}"
 DSH_HOME_OPT=""
 
@@ -49,11 +52,12 @@ while [ $# -gt 0 ]; do
     --dsh-home) DSH_HOME_OPT="$2"; shift 2 ;;
     --profile) PROFILE="$2"; shift 2 ;;
     --no-prompt) DO_PROMPT=0; shift ;;
+    --no-skill) DO_SKILL=0; shift ;;
     --no-wrapper) DO_WRAPPER=0; shift ;;
     --keep-legacy-block) REMOVE_LEGACY_BLOCK=0; shift ;;
     --remove-plugin) REMOVE_PLUGIN=1; shift ;;
     --purge) PURGE=1; shift ;;
-    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
     *) echo "uninstall.sh: unknown arg $1" >&2; exit 2 ;;
   esac
 done
@@ -68,6 +72,7 @@ STAMP="$(date -u '+%Y%m%d-%H%M%S')-$$"
 AGENTS_FILE="$DSH_HOME/AGENTS.md"
 PATCH="$DSH_HOME/profiles/$PROFILE/cordis.patch.yml"
 COMPAT="$DSH_HOME/cost-gate/policy.json"
+SKILL_FILE="$DSH_HOME/skills/cost-gate/SKILL.md"
 B_BEGIN='# >>> dsh-agent-identity: disable legacy gate plugins >>>'
 B_END='# <<< dsh-agent-identity: disable legacy gate plugins <<<'
 if [ "$PURGE" -eq 1 ]; then
@@ -114,6 +119,9 @@ if [ "$DO_PROMPT" -eq 1 ] && [ "$outer_n" != "0" ]; then
   say "  - managed cost-gate block in $AGENTS_FILE (begin=$outer_n end=$outer_end_n; old metered-only blocks kept: $inner_n)"
 elif [ "$DO_PROMPT" -eq 1 ]; then
   say "  - (prompt block) none present in $AGENTS_FILE"
+fi
+if [ "$DO_SKILL" -eq 1 ] && [ -f "$SKILL_FILE" ]; then
+  say "  - bundled cost-gate skill $SKILL_FILE (preserved if user-edited)"
 fi
 if [ "$DO_WRAPPER" -eq 1 ]; then
   for w in agent-identity dsh-bridge dsh-brief; do
@@ -230,6 +238,20 @@ if [ "$DO_PROMPT" -eq 1 ]; then
     fi
   else
     say "[warn] node or CLI not found; cannot run uninstall-prompt"
+  fi
+fi
+
+# 1b) bundled cost-gate skill --------------------------------------------------
+if [ "$DO_SKILL" -eq 1 ]; then
+  [ -f "$SKILL_FILE" ] && backup_file "$SKILL_FILE" "skills/cost-gate/SKILL.md"
+  if command -v "$NODE_BIN" >/dev/null 2>&1 && [ -f "$CLI" ]; then
+    if [ "$REAL" -eq 1 ]; then
+      "$NODE_BIN" "$CLI" uninstall-skill --json || { echo "uninstall.sh: uninstall-skill failed" >&2; exit 1; }
+    else
+      "$NODE_BIN" "$CLI" uninstall-skill --dry-run --json
+    fi
+  else
+    say "[warn] node or CLI not found; cannot run uninstall-skill"
   fi
 fi
 
