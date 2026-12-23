@@ -156,10 +156,28 @@ function resolveEvalContext(args, policy, env) {
   const role = explicitRole || envRole || reg.role || 'unknown';
   const level = explicitLevel || envLevel || reg.level || 'unknown';
   const source = explicitRole || explicitLevel ? 'explicit' : ((envRole || envLevel) ? 'env' : (reg.source || 'unknown'));
+  const explicitCreatedByRaw = typeof args['created-by'] === 'string' && args['created-by']
+    ? args['created-by'].trim().toLowerCase()
+    : '';
+  if (explicitCreatedByRaw && !['user', 'bridge', 'dsh-bridge'].includes(explicitCreatedByRaw)) {
+    throw new UsageError(`invalid --created-by: ${args['created-by']} (expected user|bridge)`);
+  }
+  const envCreatedByRaw = typeof env.DSH_AGENT_CREATED_BY === 'string'
+    ? env.DSH_AGENT_CREATED_BY.trim().toLowerCase()
+    : '';
+  let createdBy = explicitCreatedByRaw === 'dsh-bridge' ? 'bridge' : explicitCreatedByRaw;
+  if (!createdBy && (envCreatedByRaw === 'bridge' || envCreatedByRaw === 'dsh-bridge')) createdBy = 'bridge';
+  if (!createdBy && envCreatedByRaw === 'user') createdBy = 'user';
+  if (!createdBy) {
+    createdBy = (reg.source === 'bridge' || reg.createdBy === 'dsh-bridge' || reg.createdBy === 'bridge')
+      ? 'bridge'
+      : 'user';
+  }
   const identity = {
     role,
     level,
     source,
+    createdBy,
     ...(reg.identity !== undefined ? { identity: reg.identity } : {}),
     ...(reg.name !== undefined ? { name: reg.name } : {}),
   };
@@ -196,13 +214,16 @@ function buildExplain({ decision, ctx, policy, detailed, env, longTurn }) {
   const d = decision;
   const lines = [];
   lines.push(`now            : ${d.now.label} 北京 · ${d.now.date} ${d.now.hm} · ${d.now.timezone}`);
-  lines.push(`identity       : role=${ctx.identity.role} level=${ctx.identity.level} source=${ctx.identity.source || 'unknown'}${ctx.sessionId ? ' session=' + ctx.sessionId : ''}`);
+  lines.push(`identity       : role=${ctx.identity.role} level=${ctx.identity.level} source=${ctx.identity.source || 'unknown'} createdBy=${ctx.identity.createdBy || d.createdBy || 'user'}${ctx.sessionId ? ' session=' + ctx.sessionId : ''}`);
   lines.push(`route          : ${routeText(ctx.provider, ctx.model)} · local=${d.local} · hasSchedule=${d.hasSchedule}`);
   lines.push(`schedule       : ${d.schedule || 'none'} (${d.scheduleInfo.reason || ''})`);
   lines.push(`policy         : ${detailed.path}${detailed.source === 'defaults' ? ' [defaults fallback]' : ''}`);
   for (const w of detailed.warnings || []) lines.push(`warning        : ${w}`);
   lines.push(`gate.enabled   : ${policy.gate.enabled === true}`);
-  lines.push(`bypass         : ${d.bypassKey ? `${d.bypassKey}=${d.bypassed}` : '(identity unknown)'}`);
+  lines.push(`gateSource     : ${d.gateSource || 'none'} · scheduled=${Boolean(d.scheduled)} · createdBy=${d.createdBy || 'user'}`);
+  lines.push(`matrix         : ${d.matrixKey ? `${d.matrixKey}=${d.matrixGated}` : '(identity unknown)'}`);
+  lines.push(`modelRule      : ${d.modelGateRule ? `${d.modelGateRule.provider}/${d.modelGateRule.model} -> gated=${d.modelGateRule.gated}` : '(none)'}`);
+  lines.push(`legacy bypass  : ${d.bypassKey ? `${d.bypassKey}=${d.legacyBypass} (ignored)` : '(identity unknown)'}`);
   lines.push(`windows        : soft=${d.windows.softWindows.map((w) => w.join('-')).join(' ') || 'none'} hard=${d.windows.hardWindows.map((w) => w.join('-')).join(' ') || 'none'} peakDows=${(d.peakDows || []).join(',')}`);
   lines.push(`result         : gated=${d.gated} · reason=${d.reason}`);
   lines.push(`price          : ${d.price} · holidays(announced=${d.holidays.announced}, pluginHoliday=${d.holidays.pluginHoliday})`);
@@ -511,6 +532,7 @@ function printHelp() {
 commands:
   eval [--json|--shell|--explain] [--role main|sub] [--level project|task]
        [--provider P] [--model M] [--session SID] [--cwd DIR]
+       [--created-by user|bridge]
        [--at HH:MM] [--dow 0..6] [--now ISO] [--no-holidays]
        [--windows "520-720 820-1080"] [--peak-dows "1-5"]
        [--policy-file PATH] [--home DIR]

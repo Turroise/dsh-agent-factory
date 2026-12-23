@@ -28,7 +28,7 @@ HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 . "$HERE/../lib/gate-eval.sh"
 
 REASON=""; MAX_WAIT=21600; PROBE=0; QUIET=0; AT=""; DOW=""; DRY=0; TIME_SCALE=1; FORCE=0
-ROLE_OPT=""; LEVEL_OPT=""; PROVIDER_OPT=""; MODEL_OPT=""; SESSION_OPT=""; WINDOWS_OPT=""; PEAK_DOWS_OPT=""
+ROLE_OPT=""; LEVEL_OPT=""; PROVIDER_OPT=""; MODEL_OPT=""; SESSION_OPT=""; WINDOWS_OPT=""; PEAK_DOWS_OPT=""; CREATED_BY_OPT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --reason)     REASON="$2"; shift 2 ;;
@@ -41,6 +41,7 @@ while [ $# -gt 0 ]; do
     --provider)   PROVIDER_OPT="$2"; shift 2 ;;
     --model)      MODEL_OPT="$2"; shift 2 ;;
     --session)    SESSION_OPT="$2"; shift 2 ;;
+    --created-by)   CREATED_BY_OPT="$2"; shift 2 ;;
     --probe)      PROBE=1; shift ;;
     --force)      FORCE=1; shift ;;
     --dry-run)    DRY=1; shift ;;

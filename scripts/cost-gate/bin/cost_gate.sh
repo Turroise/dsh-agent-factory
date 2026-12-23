@@ -44,7 +44,7 @@ DRY=0
 PRINT_STATUS=0
 LOG="${CG_LOG:-${DSH_HOME:-$HOME/.dsh}/cost-gate/logs/gate.log}"
 QUIET=0
-ROLE_OPT=""; LEVEL_OPT=""; PROVIDER_OPT=""; MODEL_OPT=""; SESSION_OPT=""
+ROLE_OPT=""; LEVEL_OPT=""; PROVIDER_OPT=""; MODEL_OPT=""; SESSION_OPT=""; CREATED_BY_OPT=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -62,6 +62,7 @@ while [ $# -gt 0 ]; do
     --provider)     PROVIDER_OPT="$2"; shift 2 ;;
     --model)        MODEL_OPT="$2"; shift 2 ;;
     --session)      SESSION_OPT="$2"; shift 2 ;;
+    --created-by)   CREATED_BY_OPT="$2"; shift 2 ;;
     --dry-run)      DRY=1; shift ;;
     --print-status) PRINT_STATUS=1; shift ;;
     --quiet)        QUIET=1; shift ;;

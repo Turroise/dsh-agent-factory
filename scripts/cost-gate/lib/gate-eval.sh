@@ -116,7 +116,7 @@ cg_gate_fallback() {
 
 # cg_build_eval_args — fills the array CG_EVAL_ARGS from script options/env.
 # Uses only variables already parsed by the caller (AT DOW ROLE_OPT LEVEL_OPT
-# PROVIDER_OPT MODEL_OPT SESSION_OPT WINDOWS_OPT PEAK_DOWS_OPT).
+# PROVIDER_OPT MODEL_OPT SESSION_OPT WINDOWS_OPT PEAK_DOWS_OPT CREATED_BY_OPT).
 cg_build_eval_args() {
   CG_EVAL_ARGS=()
   if [ -n "${AT:-}" ]; then
@@ -133,6 +133,16 @@ cg_build_eval_args() {
   [ -n "${SESSION_OPT:-}" ] && CG_EVAL_ARGS+=(--session "$SESSION_OPT")
   [ -n "${WINDOWS_OPT:-}" ] && CG_EVAL_ARGS+=(--windows "$WINDOWS_OPT")
   [ -n "${PEAK_DOWS_OPT:-}" ] && CG_EVAL_ARGS+=(--peak-dows "$PEAK_DOWS_OPT")
+  # v0.0.6 creation origin for the 16-key identityMatrix. Explicit option wins,
+  # then DSH_AGENT_CREATED_BY; when neither is set the evaluator falls back to
+  # the session registry / default "user".
+  local cb="${CREATED_BY_OPT:-${DSH_AGENT_CREATED_BY:-}}"
+  case "$cb" in
+    bridge|dsh-bridge) CG_EVAL_ARGS+=(--created-by bridge) ;;
+    user)              CG_EVAL_ARGS+=(--created-by user) ;;
+    '')                ;;
+    *)                 CG_EVAL_ARGS+=(--created-by user) ;;
+  esac
   return 0
 }
 

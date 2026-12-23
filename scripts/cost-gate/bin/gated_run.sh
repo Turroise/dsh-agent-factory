@@ -22,7 +22,7 @@ while [ $# -gt 0 ]; do
     --reason) REASON="$2"; shift 2 ;;
     --) shift; break ;;
     --at|--dow|--windows|--peak-dows|--policy|--max-wait|--time-scale|--log|\
-    --role|--level|--provider|--model|--session)
+    --role|--level|--provider|--model|--session|--created-by)
        GATE_ARGS+=("$1" "$2"); shift 2 ;;
     --dry-run|--quiet) GATE_ARGS+=("$1"); shift ;;
     *) break ;;

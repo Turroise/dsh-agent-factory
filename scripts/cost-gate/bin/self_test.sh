@@ -117,7 +117,7 @@ ck "12:01 no next_cheap" "" "$(fld "$(st 12:01)" next_cheap)"
 ck "07:00 no next_cheap" "" "$(fld "$(st 07:00)" next_cheap)"
 
 echo
-echo "════ 3. 8 案例矩阵（a/b/d/f/h 不过闸；c/e/g 过闸）════"
+echo "════ 3. 8 案例矩阵（v0.0.6：调度路由非 local 均过闸；非调度路由不过闸）════"
 mat() { # mat <name> <role> <level> <provider> <model> <expect_gated> <expect_wait_at_10>
   local name="$1" role="$2" level="$3" prov="$4" mod="$5" want="$6" wait="$7" out
   out="$(st 10:00 "$DOW_WD" "$role" "$level" "$prov" "$mod")"
@@ -125,7 +125,7 @@ mat() { # mat <name> <role> <level> <provider> <model> <expect_gated> <expect_wa
   ck "矩阵 $name would_wait_seconds" "$wait" "$(fld "$out" would_wait_seconds)"
 }
 mat a main project flat flat-model false 0
-mat b main project "$METERED_PROVIDER" "$METERED_MODEL" false 0
+mat b main project "$METERED_PROVIDER" "$METERED_MODEL" true 7200
 mat c main task "$METERED_PROVIDER" "$METERED_MODEL" true 7200
 mat d main task flat flat-model false 0
 mat e sub project "$METERED_PROVIDER" "$METERED_MODEL" true 7200
@@ -141,19 +141,19 @@ ck "unknown 身份不过闸（fail-open）" false "$(fld "$(cat "$TMP/unknown.js
 
 echo
 echo "════ 4. 豁免即放行（enter_cheap BYPASS，不睡/不 hold）════"
-out="$("$EC" --at 10:00 --dow "$DOW_WD" --role main --level project --provider "$METERED_PROVIDER" --model "$METERED_MODEL" --probe 2>&1)"; rc=$?
-ck "Main/project 高价 probe → exit 0" 0 "$rc"
-ck "Main/project probe 输出 STATUS=BYPASS" BYPASS "$(printf '%s' "$out" | grep -o 'STATUS=[A-Z]*' | head -1 | cut -d= -f2)"
+out="$("$EC" --at 10:00 --dow "$DOW_WD" --role main --level project --provider flat --model flat-model --probe 2>&1)"; rc=$?
+ck "Main/project flat 高价 probe → exit 0" 0 "$rc"
+ck "Main/project flat probe 输出 STATUS=BYPASS" BYPASS "$(printf '%s' "$out" | grep -o 'STATUS=[A-Z]*' | head -1 | cut -d= -f2)"
 out="$("$EC" --at 10:00 --dow "$DOW_WD" --role sub --level task --provider flat --model flat-model --probe 2>&1)"; rc=$?
 ck "flat 模型 probe → exit 0" 0 "$rc"
 ck "flat 模型 probe 输出 STATUS=BYPASS" BYPASS "$(printf '%s' "$out" | grep -o 'STATUS=[A-Z]*' | head -1 | cut -d= -f2)"
-out="$("$G" --at 10:00 --dow "$DOW_WD" --role main --level project --provider "$METERED_PROVIDER" --model "$METERED_MODEL" --dry-run 2>&1)"; rc=$?
+out="$("$G" --at 10:00 --dow "$DOW_WD" --role main --level project --provider flat --model flat-model --dry-run 2>&1)"; rc=$?
 ck "cost_gate 不过闸 dry-run → exit 0" 0 "$rc"
 ck "cost_gate 不过闸立即放行" yes "$(printf '%s' "$out" | grep -q '立即放行' && echo yes || echo no)"
-"$G" --at 10:00 --dow "$DOW_WD" --role main --level project --provider "$METERED_PROVIDER" --model "$METERED_MODEL" --dry-run --policy hold-always >/dev/null 2>&1
+"$G" --at 10:00 --dow "$DOW_WD" --role main --level project --provider flat --model flat-model --dry-run --policy hold-always >/dev/null 2>&1
 ck "cost_gate 不过闸 + hold-always → exit 3（静默）" 3 "$?"
 start=$(date +%s)
-"$EC" --at 10:00 --dow "$DOW_WD" --role main --level project --provider "$METERED_PROVIDER" --model "$METERED_MODEL" --reason bypass-test --quiet >/dev/null 2>&1
+"$EC" --at 10:00 --dow "$DOW_WD" --role main --level project --provider flat --model flat-model --reason bypass-test --quiet >/dev/null 2>&1
 rc=$?; el=$(( $(date +%s) - start ))
 ck "enter_cheap 不过闸真跑 exit 0" 0 "$rc"
 [ "$el" -le 5 ] && ck "不过闸不睡（实测 ${el}s）" ok ok || ck "不过闸不睡" "<=5" "$el"
@@ -272,9 +272,9 @@ echo
 echo "════ 12. 环境变量注入（DSH_AGENT_*）与 gated_run.sh ════"
 out="$(DSH_AGENT_ROLE=sub DSH_AGENT_LEVEL=task DSH_AGENT_PROVIDER="$METERED_PROVIDER" DSH_AGENT_MODEL="$METERED_MODEL" "$EC" --at 10:00 --dow "$DOW_WD" --probe 2>&1)"; rc=$?
 ck "env 注入 sub/task/metered → probe exit 3" 3 "$rc"
-out="$(DSH_AGENT_ROLE=main DSH_AGENT_LEVEL=project DSH_AGENT_PROVIDER="$METERED_PROVIDER" DSH_AGENT_MODEL="$METERED_MODEL" "$EC" --at 10:00 --dow "$DOW_WD" --probe 2>&1)"; rc=$?
-ck "env 注入 main/project → probe exit 0（豁免）" 0 "$rc"
-out="$("$GR" --role main --level project --provider "$METERED_PROVIDER" --model "$METERED_MODEL" --at 10:00 --dow "$DOW_WD" --dry-run --log "" --reason selftest -- echo gated-run-ok 2>&1)"; rc=$?
+out="$(DSH_AGENT_ROLE=main DSH_AGENT_LEVEL=project DSH_AGENT_PROVIDER=flat DSH_AGENT_MODEL=flat-model "$EC" --at 10:00 --dow "$DOW_WD" --probe 2>&1)"; rc=$?
+ck "env 注入 main/project flat → probe exit 0（不过闸）" 0 "$rc"
+out="$("$GR" --role main --level project --provider flat --model flat-model --at 10:00 --dow "$DOW_WD" --dry-run --log "" --reason selftest -- echo gated-run-ok 2>&1)"; rc=$?
 ck "gated_run.sh 不过闸 → exit 0" 0 "$rc"
 ck "gated_run.sh 执行了命令" yes "$(printf '%s' "$out" | grep -q 'gated-run-ok' && echo yes || echo no)"
 ck "gated_run.sh 结束时不过闸放行" yes "$(printf '%s' "$out" | grep -q '不过闸' && echo yes || echo no)"

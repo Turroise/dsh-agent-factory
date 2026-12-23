@@ -4,7 +4,7 @@
 
 为 DeepSeek Harness（DSH 0.3.0-rc.4）提供会话身份判定（Main/Sub、Lead/Member）、Lead 身份与委派章程动态授予、跨会话派工消息身份信封、`dsh_bridge` 工具/CLI，以及由 `policy.json` 单一真源驱动的成本闸门。
 
-> **当前发布版本：v0.0.5**（2026-12-23）。各版本说明只在 [GitHub Releases](https://github.com/Turroise/dsh-agent-identity/releases) 维护；本仓库不嵌入 changelog（归档见 `docs/releases/`）。
+> **当前发布版本：v0.0.6**（2026-12-23）。各版本说明只在 [GitHub Releases](https://github.com/Turroise/dsh-agent-identity/releases) 维护；本仓库不嵌入 changelog（归档见 `docs/releases/`）。
 
 ## 速览
 
@@ -23,7 +23,7 @@
 | Lead 身份 | 所有会话同一提示词 | 仅有效 Main 动态获得 Lead 身份/名称/委派章程；不写历史/`AGENTS.md`/header；手动切换后静默更新 |
 | 跨会话消息 | 纯文本 | `dsh_bridge send`/`reply`/`escalate` 带可读身份头 `> 来自 **Lead**（主代理 · 项目级）`（旧 XML 信封仍可解析） |
 | 外部 harness | 独立 dsh-bridge CLI | DSH 工具 `dsh_bridge` + 稳定 CLI `$DSH_HOME/agent-identity/bin/dsh-bridge`（及 `dsh-brief`） |
-| 成本闸门 | 分散脚本/旧 `cost-gate-now`、`gate-clock` | `policy.json` 单一真源：矩阵、软/硬窗、节假日；默认停用自动 pause；每轮注入 `[cost-gate]` 行 |
+| 成本闸门 | 分散脚本/旧 `cost-gate-now`、`gate-clock` | `policy.json` 单一真源：16 组合矩阵 + 自定义 provider/模型规则、实时模型路由、创建来源 `createdBy`、软/硬窗、节假日与自动低价唤醒；默认停用自动 pause；每轮注入 `[cost-gate]` 行 |
 | 关闭 / 卸载后 | 原生行为 | 移除 `dsh-bridge` 工具/CLI、身份 UI、成本闸门提示词块；默认保留数据（`--purge` 才删）；回到原生行为 |
 
 ## 核心能力与边界
@@ -33,13 +33,13 @@
 - **动态 Lead 授予**：仅有效 Main 每次组装动态加入身份/名称段与 Lead 章程；不写静态上下文；可用 `prompts/lead.md` 自定义。
 - **跨会话协作与汇报（降噪优先）**：按插件设置的交互模式（`monitoring` 默认：Lead 用哨兵/watch 盯 handoff/完成标记、Sub 结果落盘；`bidirectional`：主↔子直接 `dsh_bridge` 消息）协作；Sub 完成时把结果落盘 handoff/验收标记并至多发一条汇总（`reply` 为次选/显式要求时），小闸门自决并记录理由，只有影响后续的重大闸门才 `escalate`（`[NEED_LEAD_DECISION]`），不要连续多消息/状态 ping/`--help` 类噪声；**若你是 AgentTeams 成员或结果已通过团队汇报/handoff 路径送达，不要再用 `dsh_bridge reply`/`escalate` 重复发送同一汇报（除非 Lead 明确要求 bridge 副本）；一个任务至多一条最终汇报**；长轮次下 Lead 用 hold/wait 保持到验收并回复 Sub 裁决，Sub 等裁决期间保持长轮次（继续则继续、收口才结束）。`dsh_bridge` 工具/CLI（list/read/send/reply/escalate/create/model/status/wait/raw/brief）带可读发送者身份头；`reply` 向 Lead/创建者或最后联系人汇报，`escalate` 自动在正文前加 `[NEED_LEAD_DECISION]`；二者为保障汇报送达跳过派工闸门。`send` 仍按目标会话执行闸门检查。侧车 `$DSH_HOME/agent-identity/links.json` 记录 `lead`/`lastInbound`（原子写、失败不阻断消息）。
 - **跨会话投递、呈现与等待（v0.0.4 起；v0.0.5 可配呈现）**：优先经 Host 原生投递（`agents.get` / `sessionController.resolveAgent` + 默认 `agent.steer()` 插话；Host 无 steer 时仅回退 `agent.followup`），不可用时回落 RPC `session/prompt mode:'steer'`；所有跨会话消息（Main→Sub、Main→Main、Sub→Main 反馈）默认插话，不等待目标轮次结束。v0.0.5 起：Main→Sub 为普通用户气泡并**默认保留可读身份头**（`source={kind:'user',form:'user'}`；`identity.messageHeaders.main` 可关）；Sub→Main 保留可读身份头并默认 source `dsh-bridge`（UI 显示「收到执行请求」），`identity.subFeedbackStyle='bubble'` 时改为普通用户气泡（`source={kind:'user',form:'user'}`，仅 Main 目标生效）。外部 CLI 优先走 `POST /agent-identity/bridge/send`；`reply`/`escalate` 60 秒内按同发送者/目标/动作/正文幂等去重（`delivery-dedup.json`）；`pending-bridge.json` 记录待回复/待裁决（12h TTL、启动 prune）并经 `turnResident.registerHoldProbe('dsh-bridge')` 参与长轮次保持（`notifyHoldChanged` 可选）；工具输出统一无损 JSON（无 `undefined`）。
-- **成本闸门**：`policy.json` 唯一真源；安装器生成 `$DSH_HOME/cost-gate/{bin,lib}` 脚本、管理 `AGENTS.md` 成本闸门块，并把随包 `skills/cost-gate/SKILL.md` 安装到 `$DSH_HOME/skills/cost-gate/`（带编辑保护：未编辑随升级同步，用户编辑保留并告警）。
+- **成本闸门**：`policy.json` 唯一真源；安装器生成 `$DSH_HOME/cost-gate/{bin,lib}` 脚本、管理 `AGENTS.md` 成本闸门块，并把随包 `skills/cost-gate/SKILL.md` 安装到 `$DSH_HOME/skills/cost-gate/`（带编辑保护：未编辑随升级同步，用户编辑保留并告警）。v0.0.6 起支持 16 组合 `gate.identityMatrix`、自定义 `gate.modelGateRules`、实时模型路由解析、`createdBy`（user/dsh-bridge）与高价被闸门挡住时的自动低价唤醒 watch `cost-gate-low-price`（见 §4/§6）。
 - **默认角色提示词**：内置 Lead/Sub 章程为**模式中性**，按插件设置注入的交互模式（`monitoring`/`bidirectional`）行动：派工写明验收标准与证据、长轮次 hold/wait 到验收并回复 Sub 裁决（继续/收口），`[NEED_LEAD_DECISION]` 仅用于重大闸门，AgentTeams 成员/已通过团队或 handoff 送达的结果不重复走 bridge；Sub 结果落盘 handoff/验收标记、至多一条合并 `reply`（次选/显式要求）、一个任务至多一条最终汇报、小闸门自决并记录理由、等裁决期间保持长轮次。交互模式与子代理自主测试细则由动态段 `agent-identity:coordination` 每轮按 policy 注入（见下）。
 - **严格委派（可选）**：默认关闭；开启后对指定工作区子树内有效 Main 拦截写入/执行工具；受保护工具永不拦截。
 
 **边界与范围声明**
 - 聚焦身份可见/可覆盖、Lead 委派纪律、跨会话消息身份与成本时段治理；**不声明**提升完成率、质量或省钱（无实测）。
-- 仅按量计费且按矩阵过闸的会话执行成本闸门；本地 `local-*`、无 schedule 模型、Main 项目级不过闸；身份未知 fail-open。
+- 仅按量计费且按矩阵过闸的会话执行成本闸门；默认 16 组合矩阵对 `*.scheduled` 全过闸（含 Main 项目级）、`*.unscheduled` 不过闸（无 schedule 模型默认不过闸；可用 `gate.modelGateRules` 或矩阵显式强制）；本地 `local-*` 与身份未知 fail-open。
 - 不改变：原生会话日志/事件语义、其他插件或用户提示词内容（旧 `dsh:metered-only` 块不归本插件管理）、全局 DSH 安装；未真机项见下方，不把离线验证当真机验收。
 
 ## 快速开始
@@ -85,7 +85,7 @@ bash ~/.dsh/cost-gate/bin/cost_gate.sh --reason "…"     # 收工闸门（仅�
 | 头部开关 | 自动 | 单个会话 | Main|Sub 手动切换；徽标 自动/手动/全局；可「恢复自动」；runtime subagent 切 Main 显示 5 秒警告 toast（`identity.toastWarnings=false` 关闭） |
 | Lead 身份与章程 | 开 | 仅有效 Main | `identity.lead.enabled=false` 关闭身份；`identity.lead.charterEnabled=false` 关闭默认章程；名称默认 `Lead`（`nameTemplate` 可配） |
 | 严格委派 | 关 | 仅有效 Main + `strictWorkspaces` 子树 | 拦截 `blockedTools`（默认 `write`/`edit`/`apply_patch`/`bash`/`run_code`）；受保护工具永不拦；Sub 免疫；热生效 |
-| 成本闸门 | 开 | 按矩阵过闸的会话 | policy 修改热生效；本地 `local-*`、无 schedule 模型、Main 项目级不过闸；`gate.autoPause.enabled=false` |
+| 成本闸门 | 开 | 按 16 组合矩阵/自定义规则过闸的会话 | `gate.identityMatrix` 默认 16 键：`*.scheduled` 全 `true`（含 `main.project.*`）、`*.unscheduled` 全 `false`；`gate.modelGateRules` 命中时优先于矩阵；旧 `gate.bypass` 仅兼容保留并被忽略；本地 `local-*`、未知身份 fail-open；`gate.autoPause.enabled=false`；policy 修改热生效 |
 | 角色提示词文件 | 官方模板 | Main / Sub | 编辑 `$DSH_HOME/agent-identity/prompts/{lead,sub}.md`；每次组装热读，无需重启 |
 | 消息呈现与协作模式 | 头开（主/子）、request、monitoring、自主测试开 | 所有 / 仅 Sub | 设置页或 policy：`identity.messageHeaders.{main,sub}`、`subFeedbackStyle=request|bubble`、`interactionMode=monitoring|bidirectional`、`subagentAutonomousTesting=true|false`；热生效；动态段 `agent-identity:coordination` |
 | `dsh_bridge` 工具/CLI | 可用 | DSH 会话与外部 harness | 卸载/移除插件后移除工具与 wrapper；外部 harness 须停用 |
@@ -98,7 +98,7 @@ bash ~/.dsh/cost-gate/bin/cost_gate.sh --reason "…"     # 收工闸门（仅�
 - **角色提示词**：默认 `$DSH_HOME/agent-identity/prompts/{lead,sub}.md`（官方模板 `prompts/official/` 可下载）；优先级 `policy.prompts.*`（外部路径）> 受管文件 > 内置默认；每次组装热读；Lead/Sub 默认均非空且**模式中性**（Lead 含派工证据、长轮次 hold/wait 到裁决、重大闸门语义；Sub 含 handoff/验收证据、至多一条汇总、小闸门自决、重大闸门 `[NEED_LEAD_DECISION]` 与等裁决语义），具体交互模式由动态段 `agent-identity:coordination` 注入；编辑过的升级永不覆盖、未编辑的随官方同步、缺失补装；卸载默认保留，`--purge` 才删；不写入历史/`AGENTS.md`。
 - **消息呈现与交互模式（v0.0.5）**：`identity.messageHeaders`（`{main:true, sub:true}`，默认都保留可读身份头；关=去头）、`identity.subFeedbackStyle`（`request` 默认「收到执行请求」/`bubble` 普通用户气泡，仅 Sub→Main 生效）、`identity.interactionMode`（`monitoring` 默认监看 + handoff/`[NEED_LEAD_DECISION]`，或 `bidirectional` 主↔子双向消息；互斥、优先级平等）、`identity.subagentAutonomousTesting`（默认 `true`：Sub 作为次级统筹者用 agent-teams/subagent 派子团队做功能回归/A-B/边界异常/性能一致性验证，子团队只回摘要、Sub 独立验收裁决；`false`：不派子团队，直接决策或仅重大闸门上报；Main 不注入测试细则）。Sub 的测试与决策均须基于科学事实与项目假设设计，并以科学事实、统计与假设层结论选择最终方案。两种模式均保留小闸门自决、重大闸门 `[NEED_LEAD_DECISION]`、至多一条最终汇报与防双投。动态段 `agent-identity:coordination` 按当前 policy 每轮渲染（不写历史/`AGENTS.md`），切换后下一组装生效。
 - **严格委派**：默认关；`policy.delegation={strict,strictWorkspaces,blockedTools}`，默认禁止 `write/edit/apply_patch/bash/run_code`；委派/通信/读取/身份/团队/看板/日程等受保护工具永不拦；仅有效 Main、Sub 免疫、realpath 子树匹配、热生效；**strict 下 Main 不能跑 bash**（无法静态判只读）。设置页字段：`identity.lead.charterEnabled`、`identity.toastWarnings`、`gate.enabled`、`delegation.strict`、`delegation.strictWorkspaces`；调研见 [STRICT_DELEGATION_RESEARCH](https://github.com/Turroise/dsh-agent-identity/blob/main/docs/STRICT_DELEGATION_RESEARCH.md)。
-- **成本闸门**：唯一真源 `$DSH_HOME/agent-identity/policy.json`（兼容软链 `$DSH_HOME/cost-gate/policy.json`）；a/b/d/f/h 不过闸、c/e/g 过闸（Main/project 豁免，`local-*` 不过闸）；软窗 08:40–09:00/13:40–14:00，硬窗 09:00–12:00/14:00–18:00（周一至周五，北京时间），周末与公告/节假日（`low-price-windows.txt` + cost-meter）低价；每轮注入 `[cost-gate]` 行；`AGENTS.md` 写成本闸门块（可被 metered-strip 剥离）与不参与剥离的规则块；操作细节放在安装的 `cost-gate` skill；默认 `gate.autoPause.enabled=false`；脚本在 `$DSH_HOME/cost-gate/bin/{enter_cheap.sh,cost_gate.sh,gated_run.sh,cost_gate_status.sh}`。
+- **成本闸门**：唯一真源 `$DSH_HOME/agent-identity/policy.json`（兼容软链 `$DSH_HOME/cost-gate/policy.json`）；**v0.0.6 默认 16 组合矩阵** `<role>.<level>.<origin>.<schedule>`：`role=main|sub`、`level=project|task`、`origin=user|bridge`（createdBy）、`schedule=scheduled|unscheduled`；默认 `*.scheduled` 全 `true`（含 `main.project.user.scheduled` / `main.project.bridge.scheduled`）、`*.unscheduled` 全 `false`；`gate.modelGateRules` 自定义规则命中时优先于矩阵；`gate.bypass` 旧字段可读可写但判定忽略；软窗 08:40–09:00/13:40–14:00，硬窗 09:00–12:00/14:00–18:00（周一至周五，北京时间），周末与公告/节假日（`low-price-windows.txt` + cost-meter）低价；软窗按 soft 计价、硬窗按 hard 计价（无 schedule 但被规则/矩阵判为过闸时按 `default` schedule 计价）；每轮注入 `[cost-gate]` 行（被闸门挡住且非低价时自动登记低价唤醒 watch）；`AGENTS.md` 写成本闸门块（可被 metered-strip 剥离）与不参与剥离的规则块；操作细节放在安装的 `cost-gate` skill；默认 `gate.autoPause.enabled=false`；脚本在 `$DSH_HOME/cost-gate/bin/{enter_cheap.sh,cost_gate.sh,gated_run.sh,cost_gate_status.sh}`。
 - **外部 harness 与工程建议**：`dsh_bridge` 工具在 DSH 会话可用；CLI 安装在 **`$DSH_HOME/agent-identity/bin/dsh-bridge`**（通常 `~/.dsh/agent-identity/bin/dsh-bridge`，同目录有 `dsh-brief`/`agent-identity`）；把该绝对路径告诉其他 harness 的模型即可（`list --json`、`send <sid> "…"`、`reply "…"`、`escalate "…"`、`create --cwd <dir>` 默认 Sub、`wait`、`brief`；`reply`/`escalate` 需 `--from-session` 或 `DSH_SESSION_ID` 才能自动解析目标）；卸载后须停用，重装恢复。建议用 `.git` 管理 project/task、工作区路径与实际目录一一对应。
 
 ### 5. v0.0.5 消息呈现、交互模式与回滚
@@ -131,6 +131,19 @@ rm -f "$DSH_HOME/agent-identity/pending-bridge.json" "$DSH_HOME/agent-identity/d
 
 > 回滚到 v0.0.4 后 `send`/`reply`/`escalate` 均回落旧 RPC 路径时默认 `mode:'queue'`（仅 `--steer` 才 `mode:'steer'`），消息仍带可读身份头；可只恢复 RPC 路径而不卸载插件、不删数据。完整版本回滚见 `docs/releases/v0.0.5.md`。
 
+### 6. v0.0.6 成本闸门路由、矩阵、自定义规则与自动低价唤醒（含回滚）
+
+v0.0.6 只改成本闸门域（路由、矩阵/规则、创建来源、自动低价唤醒）与设置页对应控件；消息投递、等待与提示词行为沿用 v0.0.5：
+
+- **实时模型路由（修复 opendesign 误判）**：provider/model 解析优先 `assembleContext.modelSelection` 的显式选择 → `agent.model.current()`（运行时实时选择，切模型后首回合即生效）→ `session.requestHeader().config` → `agent.options`。修复请求头残留旧 `provider` 时把当前无 schedule 模型（如 `opendesign/deepseek-v4.1-flash-eco-1214`）误判过闸的问题；无 schedule 且未命中强制规则/矩阵 → `gated=false`、`price='cheap'`、不注入成本闸门行。
+- **16 组合 `gate.identityMatrix`**：16 个布尔键 `<role>.<level>.<origin>.<schedule>`（`role=main|sub`、`level=project|task`、`origin=user|bridge`、`schedule=scheduled|unscheduled`）；默认 `*.scheduled=true`（含 `main.project.*.scheduled`，不再有 Main 项目级隐式豁免）与 `*.unscheduled=false`；`true`=过闸、`false`=不过闸；缺失键归一化默认，部分 patch 深合并；旧 `gate.bypass` 字段保留校验/可写但**不参与判定**（`--explain` 标 `legacy bypass ignored`）；未知角色/层级、本地 `local-*`、`gate.enabled=false` 仍 fail-open。设置页「成本闸门」卡片提供 8 行（主/子 × 项目/任务 × 用户/dsh-bridge 创建）×2 列（具备/不具备区间）开关，保存写完整 16 键且不写 `bypass`。
+- **自定义 `gate.modelGateRules`**：数组 ≤100 条 `{provider, model, gated}`，provider/model 非空（trim 后精确匹配、区分大小写），支持 `*`；优先级 exact provider+model > `provider/*` > `*/model` > `*/*`；命中规则优先于矩阵（`gateSource='model-rule'`）：`gated=true` 强制过闸（无内置 schedule 的路由按 `default` schedule 计算价格/下一低价），`gated=false` 永不过闸；未命中规则回落到矩阵（`gateSource='identityMatrix'`）。无效/重复 provider+model 被 policy 校验拒绝；设置页支持添加/删除/编辑规则，空 provider/model 行显示 invalid、禁用保存且不发 POST。`agent-identity eval --explain` 输出 `createdBy/gateSource/matrixKey/gate/modelRule/legacyBypass`。
+- **创建来源 `createdBy`**：`user`（用户新建/默认）或 `dsh-bridge`（bridge 创建，`create` 默认 Sub）；`resolveIdentity` → registry 持久化（旧条目按 `source==='bridge'` 推导）→ `agent_identity_status` 的 `effective.createdBy` → 矩阵 `origin`/`gateDecision.createdBy`；手动/全局身份覆盖不改变创建来源；shell env `DSH_AGENT_CREATED_BY`、CLI `--created-by user|bridge|dsh-bridge` 与 `gate-eval.sh`/`enter_cheap.sh`/`cost_gate.sh`/`gated_run.sh` 全链透传。
+- **自动低价唤醒 `cost-gate-low-price`**：当 `gateDecision` 为 `gated=true`、`price!=='cheap'` 且 `waitSeconds>0` 时，Host 每次组装 `agent-identity:cost-gate` 后 fire-and-forget 调用 `ensureLowPriceWake`，经可选 `ctx.get('watchers')`（turn-watcher 服务）注册 `{kind:'time', name:'cost-gate-low-price', maxFires:1}` 指向下一低价边界；同目标复用、旧的不同目标 active watch 先 `cancel(..., 'cost-gate-reschedule')`、并发 in-flight 只注册一次、无 watchers 服务/异常 fail-soft（不抛错）；不 sleep、不 `--force`、不依赖 `dsh-longer-turn`，也不调用 `dsh-pause-resume` 的 pause/resume。
+- **设置页文案**：`subFeedbackDesc` 改为「子代理向主代理反馈时，在主代理消息流中的呈现方式，二选一。」（英文对应 "How a Sub’s feedback to the Main appears in the Main message stream (choose one)."），仅文案修正，行为不变。
+- **`dsh-pause-resume` 状态**：该外部插件仍激活、独立于本插件；本插件 `gate.autoPause.enabled=false`、`gate.sessionPause.mode='disabled'`，不依赖、不自动调用 pause/resume；其停用/保留由用户/Lead 另行决定，本插件不触碰。
+- **回滚**：整体回滚 `git revert HEAD`（HEAD 为 v0.0.6 发布提交时）或 `git checkout v0.0.5`。仅恢复旧 8 案例闸门行为（不删代码）：把 `gate.identityMatrix` 的 `main.project.{user,bridge}.scheduled` 设为 `false`（其余 `*.scheduled=true`、`*.unscheduled=false` 保持），并清空 `gate.modelGateRules=[]`（旧 `gate.bypass` 已被忽略，不能靠它恢复）；自动低价唤醒没有独立 policy 开关，停用它需回滚代码或不提供 watchers 服务（fail-soft）。`createdBy` 重新归类可用 `--created-by user` 或回滚代码。
+
 ## 回滚 / 卸载
 
 > [!WARNING]
@@ -155,7 +168,7 @@ bash scripts/rollback.sh --backup "$HOME/.dsh/agent-identity/backup/install-<sta
 
 ### 架构
 
-- **Host 插件（`lib/index.js`）**：身份/桥接/策略工具与路由 `/agent-identity/{session,policy,settings,workspaces,bridge/create,bridge/send,bridge/pending,bridge/pending/clear}`（仅本机 Host）；动态 `systemPrompt.section`（身份/角色/Lead 章程，不写历史）；注入 `[cost-gate]` 行（order 4711）；注册 shellEnv、`agent/pre-step`/`agent/request` 剥离、原生投递（`lib/delivery.js`）、pending hold probe（`lib/pending-bridge.js`）与 `dsh-longer-turn` 协作。
+- **Host 插件（`lib/index.js`）**：身份/桥接/策略工具与路由 `/agent-identity/{session,policy,settings,workspaces,bridge/create,bridge/send,bridge/pending,bridge/pending/clear}`（仅本机 Host）；动态 `systemPrompt.section`（身份/角色/Lead 章程/协作规则，不写历史）；注入 `[cost-gate]` 行（order 4711）；注册 shellEnv、`agent/pre-step`/`agent/request` 剥离、原生投递（`lib/delivery.js`）、pending hold probe（`lib/pending-bridge.js`）、`dsh-longer-turn` 协作与可选 watchers 低价唤醒（`lib/gate-wake.js`，fire-and-forget/fail-soft）。
 - **客户端 UI（`lib/client.js`）**：头部开关挂 `conversation.session.header.actions`（order -11，紧邻 preset 标签左侧、标题右侧），设置页挂 `settings.section`；外观与 preset 标签对齐（12px / 22px / tertiary 灰），当前选中项为 primary 色/不透明/500 字重，未选中项 0.72 透明度，手动/全局徽标用 secondary 色；同源 HTTP + 轮询；中英 i18n 与 `--dsw-*` token。
 - **安装/卸载/回滚**：`install.sh` 默认 dry-run（`--allow-real-profile` 才写 managed block/policy/prompts/脚本/wrappers，可选 `--disable-legacy`/`--install-plugin`，不重启；`AGENTS.md` 原件也备份进同一个 `install-<stamp>/`，由 `install-prompt --backup-dir DIR` 传入 `$BACKUP`）；`uninstall.sh` 默认保留数据、`--purge` 先快照再删；`rollback.sh --list` 列出备份、`--backup <dir>` 从指定目录恢复。
 - **状态**：`$DSH_HOME/agent-identity/{policy.json,registry.json,links.json,skills.installed.json,pending-creates.json,pending-bridge.json,delivery-dedup.json,prompts/,logs/,backup/}`；随包 skill 安装到 `$DSH_HOME/skills/cost-gate/SKILL.md`；脚本与软链在 `$DSH_HOME/cost-gate/`；提示词块（cost-gate + rules）在 `$DSH_HOME/AGENTS.md`。
@@ -166,9 +179,9 @@ bash scripts/rollback.sh --backup "$HOME/.dsh/agent-identity/backup/install-<sta
 | --- | --- |
 | DSH | **0.3.0-rc.4**（Node.js ≥ 22，`engines.dsh >=0.3.0-rc.4 <0.4.0`）；其他版本未验证 |
 | 官方包 | 无替换/补丁（纯 bundle + 客户端 UI；inject `dsh-client-locale`、`dsh-client-ui-settings`、`dsh-client-ui-conversation`） |
-| 主题 / 集成 | 无强制主题（`--dsw-*` token + fallback）；可选 `dsh-longer-turn` 0.1.1（`dsh-bridge` source 白名单、`probe:dsh-bridge`、`notifyHoldChanged`；0.1.0/0.0.9 自动降级，notify 缺失时 30s recheck）、`dsh-cost-meter`、旧 `metered-strip-local`（兼容幂等） |
+| 主题 / 集成 | 无强制主题（`--dsw-*` token + fallback）；可选 `dsh-longer-turn` 0.1.1（`dsh-bridge` source 白名单、`probe:dsh-bridge`、`notifyHoldChanged`；0.1.0/0.0.9 自动降级，notify 缺失时 30s recheck）、可选 Host `watchers`（turn-watcher 服务，缺失时自动低价唤醒 fail-soft）、`dsh-cost-meter`、旧 `metered-strip-local`（兼容幂等） |
 | 运行时 / 安装 | Node.js ≥ 22；bash；默认 dry-run；`--dsh-home DIR --allow-real-profile` 隔离试用 |
-| 不支持 / 未验证 | 其他 DSH 大版本；非 GitHub Actions 的 npm 自动发布；修复后的完整冷启动重启复验；真机 ≤3 新会话复用 |
+| 不支持 / 未验证 | 其他 DSH 大版本；非 GitHub Actions 的 npm 自动发布；修复后的完整冷启动重启复验；真机 ≤3 新会话复用；自动低价唤醒的真实 Host watcher 点火与矩阵/规则控件真机点击 |
 
 </details>
 
@@ -184,6 +197,9 @@ bash scripts/rollback.sh --backup "$HOME/.dsh/agent-identity/backup/install-<sta
 - **v0.0.4/v0.0.5 实验性投递**：Host 原生投递依赖 `agents.get`/`sessionController.resolveAgent`，服务不可用时自动回落 RPC（Host 可用但投递失败则不重复回退）；pending 启动 prune 仅把进程内 `agents.get`/`sessions.get` 视为存活，热重载时冷但未废弃会话的 pending 记录会被清掉（仅影响该会话 resume 前的 hold 标记）；去重仅覆盖 `reply`/`escalate`（60s，`send` 不去重），重复被跳过时返回 `duplicate:true, skipped:true`；`dsh-longer-turn` 0.1.0 缺少 `notifyHoldChanged` 与 source 白名单，清空 pending 后最多等待 30 秒 recheck 或下一次投递解除保持。
 - **v0.0.5 bubble 呈现边界**：`subFeedbackStyle="bubble"` 使 Sub→Main 的 `source.kind` 为 `user`，与真人输入不可区分——整句结束短语可能触发 natural-end，`/long-turn` 无文本 arm 可能被消费；默认 `request` 安全，重要场景不建议 bubble（详见 v0.0.5 发布说明）。
 - **v0.0.5 交互模式与自主测试**：`interactionMode` 只影响注入的协作规则（两种模式优先级平等）；子代理自主测试需目标环境支持 agent-teams/subagent 工具，派子团队会真实消耗额度，按任务需要与成本闸门决定。
+- **v0.0.6 矩阵/规则/路由**：旧 policy 缺 `identityMatrix`/`modelGateRules` 时归一化默认（`*.scheduled=true`、`*.unscheduled=false`、规则空）；旧 `gate.bypass` 仍可写但不影响过闸；`modelGateRules` 匹配为 trim 后精确/通配、区分大小写，无 schedule 但被规则/矩阵判为过闸的路由按 `default` schedule 计价；未知角色/层级、`local-*`、`gate.enabled=false` 仍 fail-open；模型路由优先取显式 `modelSelection` 与 `agent.model.current()`，缺实时接口时回退 requestHeader/options。
+- **v0.0.6 自动低价唤醒**：依赖宿主可选 watchers 服务；离线/stub 已验注册契约、复用/清理与 fail-soft，真实 Host watcher 在下一低价边界的点火尚未在真实宿主观察（本版发布任务不重启/不安装 live）；watch target 含当前秒/毫秒，重新组装可能先 cancel 再 register，但同一会话 active auto watch 恒 ≤1；不依赖 `dsh-longer-turn`/`dsh-pause-resume`。
+- **v0.0.6 设置页旧 API 兼容**：响应缺 `identityMatrix`/`modelGateRules` 时客户端回默认；`GET /agent-identity/settings` 的 `effective` 不一定含这两项（客户端从 policy 读取；`effective` 有部分键时覆盖，其余回退 policy/默认）。
 
 ### 未真机项（仅离线 / shadow / core 覆盖，不是产品失败）
 
@@ -191,6 +207,7 @@ bash scripts/rollback.sh --backup "$HOME/.dsh/agent-identity/backup/install-<sta
 - **真机 ≤3 新会话复用**：隔离端到端/DOM/Chromium harness 已覆盖；真机未做。
 - **npm registry 安装验证**：发布前用 `npm pack` 清单/解包验证；registry 端到端在 npm 发布后补验。
 - **strict / 设置页真机交互**：设置页已真实渲染；strict 工作区树勾选与保存的真机点击尚未做（DOM/组件与 harness 截图覆盖）。
+- **v0.0.6 自动低价唤醒 / 新设置控件真机**：16 矩阵与规则列表控件、自动唤醒的真实 Host watcher 点火仅在隔离/无头探针验证；真机点击保存与 watcher 唤醒留待后续安装/重启复验。
 
 ### 权限与安全边界
 
