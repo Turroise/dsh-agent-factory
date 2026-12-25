@@ -2,15 +2,15 @@
 
 # dsh-agent-factory（DSH 代理身份与成本闸门）
 
-为 DeepSeek Harness（DSH 0.3.0-rc.4）提供会话身份判定（Main/Sub、Lead/Member）、Lead 身份与委派章程动态授予、跨会话派工消息身份信封、`dsh_bridge` 工具/CLI，以及由 `policy.json` 单一真源驱动的成本闸门。
+为 DeepSeek Harness（DSH 0.3.0-rc.4 / 0.3.0-rc.5）提供会话身份判定（Main/Sub、Lead/Member）、Lead 身份与委派章程动态授予、跨会话派工消息身份信封、`dsh_bridge` 工具/CLI，以及由 `policy.json` 单一真源驱动的成本闸门。
 
-> **当前发布版本：v0.0.7**（2026-12-25）。各版本说明只在 [GitHub Releases](https://github.com/Turroise/dsh-agent-factory/releases) 维护；本仓库不嵌入 changelog（归档见 `docs/releases/`）。0.0.7 起包名/仓库名改为 **dsh-agent-factory**（旧 `dsh-agent-identity` 保留历史版本，见 §7）。
+> **当前发布版本：v0.0.8**（2026-12-26）。各版本说明只在 [GitHub Releases](https://github.com/Turroise/dsh-agent-factory/releases) 维护；本仓库不嵌入 changelog（归档见 `docs/releases/`）。0.0.7 起包名/仓库名改为 **dsh-agent-factory**（旧 `dsh-agent-identity` 保留历史版本，见 §7）；0.0.8 修复 DSH 0.3.0-rc.5 下浏览器客户端模块注册 id（改为包名 `dsh-agent-factory`）以及 PTC `run_code` 内结束前检查循环（优先 `turnResident.registerFinishGuard` 普通结果，需 `dsh-longer-turn` v0.1.4+；旧版保留 pre-execute 兜底），兼容标识不变，见 [docs/releases/v0.0.8.md](docs/releases/v0.0.8.md)。
 
 ## 速览
 
 | 项目 | 值 |
 | --- | --- |
-| DSH 基线 | **0.3.0-rc.4**；不替换/不补丁任何官方包（纯 bundle：`dsh.bundle.patch` + `dsh.client` UI） |
+| DSH 基线 | **0.3.0-rc.4 / 0.3.0-rc.5**；不替换/不补丁任何官方包（纯 bundle：`dsh.bundle.patch` + `dsh.client` UI） |
 | 侵入级别 | 写 `$DSH_HOME/AGENTS.md` 成本闸门块 + 通用身份/派工/汇报规则块、`$DSH_HOME/agent-identity/`（policy/prompts/links/skills 记录/bin/logs/backup）、`$DSH_HOME/skills/cost-gate/SKILL.md` 与 `$DSH_HOME/cost-gate/{bin,lib,policy.json 软链}`；`--install-plugin` 加入 profile bundle；不改全局 DSH 安装；可逆 |
 | 隔离试用 | `bash scripts/install.sh --dsh-home /tmp/agent-identity-trial --allow-real-profile`（独立 `DSH_HOME`，不碰真实 profile；默认仅 dry-run） |
 | 可逆性 | 备份 `$DSH_HOME/agent-identity/backup/`；回滚先 `bash scripts/rollback.sh --list --dsh-home "$HOME/.dsh"` 查目录，再 `bash scripts/rollback.sh --backup "$HOME/.dsh/agent-identity/backup/install-<stamp>" --dsh-home "$HOME/.dsh" --allow-real-profile`（实际目录名以 `--list` 为准，可为 `install-*`/`uninstall-*` 等）；卸载 `bash scripts/uninstall.sh --allow-real-profile --remove-plugin`；重启 `dsh web` 由用户执行 |
@@ -45,7 +45,7 @@
 
 ## 快速开始
 
-前置：DSH **0.3.0-rc.4**、Node.js ≥ 22、bash、`dsh` CLI；不替换官方包。
+前置：DSH **0.3.0-rc.4 / 0.3.0-rc.5**、Node.js ≥ 22、bash、`dsh` CLI；不替换官方包。
 
 ### 1. 先在隔离环境试用
 
@@ -166,7 +166,7 @@ v0.0.7 起包名、npm 包、GitHub 仓库与 Cordis bundle/entry id 改为 `dsh
 
 ```bash
 dsh plugin --profile web remove dsh-agent-identity
-dsh plugin --profile web add dsh-agent-factory@0.0.7
+dsh plugin --profile web add dsh-agent-factory@0.0.8
 # 或在本地源码 checkout 重跑：
 bash scripts/install.sh --dry-run
 bash scripts/install.sh --allow-real-profile --install-plugin
@@ -174,7 +174,21 @@ bash scripts/install.sh --allow-real-profile --install-plugin
 
   重启/重载 `dsh web` 后确认插件列表出现 `dsh-agent-factory`（新 entry 为 `include:agent-factory`）；旧 entry `include:agent-identity` 不应同时存在。
 - **保持兼容（不改）**：数据目录 `$DSH_HOME/agent-identity/`（policy、registry、links、prompts、skills 记录、logs、backup）与 `$DSH_HOME/cost-gate/`、`$DSH_HOME/skills/cost-gate/`；`DSH_AGENT_*`/`DSH_AGENT_IDENTITY_*` 环境变量；`/agent-identity/*` HTTP 路由与 `x-dsh-agent-identity` 头；`agent-identity:*` prompt section id；`agent_identity_*`/`dsh_bridge` 工具名；`agent-identity`/`dsh-bridge`/`dsh-brief` CLI 名；`AGENTS.md` 托管块标记 `<!-- dsh-agent-identity:... -->` 与 legacy disable 块；client 设置 section id 与 `locale` namespace `agent-identity`。卸载脚本已改为移除新包名 `dsh-agent-factory`；对旧 profile 请先完成上述迁移（或使用 0.0.6 卸载）。
-- **历史版本**：旧 tags/Release 资产与 npm 旧包保留历史名称；`docs/releases/v0.0.{1,2,4,5,6}.md` 归档保留当时的包名/命令（仅仓库链接指向新仓库）。
+- **历史版本**：旧 tags/Release 资产与 npm 旧包保留历史名称；`docs/releases/v0.0.{1,2,4,5,6,7}.md` 归档保留当时的包名/命令（仅仓库链接指向新仓库）。
+
+### 9. v0.0.8 DSH 0.3.0-rc.5 客户端模块注册兼容与 PTC 结束前检查修复
+
+v0.0.8 包含两项修复。其一为 DSH 0.3.0-rc.5 客户端模块注册兼容：`lib/client.js` 经 `window.__ModuleLoader__.load` 注册的模块 `id` 与 `PLUGIN_ID` 由旧 `dsh-agent-identity` 改为包名 `dsh-agent-factory`，修复 DSH 0.3.0-rc.5 报 `client-modules: could not load "dsh-agent-factory" ... loaded without registering "dsh-agent-factory"`、客户端插件未激活的问题。其二为 PTC（`run_code`）内结束前检查循环（t63）：外层 `run_code`/`cua_run_code`（含 `mcp__*__cua_run_code` 等 MCP 别名）不再 markProgress（内层工具调用仍逐次计数），因此 `turn_resident_finish` 在 PTC 中返回 Review Packet 后不会被外层 `run_code` 重置为无限循环；若 Host（`dsh-longer-turn` v0.1.4+）提供 `turnResident.registerFinishGuard(id, fn)`，插件优先注册 guard，finish 以**普通工具结果** `{accepted:false, code, message, retryAfterMs?}` 返回 Review Packet / 收口通知 / 宽限等待（不再抛 `ToolCallError`；`retryAfterMs`：Review=0，NOTIFIED/PENDING=剩余宽限毫秒，宽限耗尽后强制收口并放行），旧版 Host（如 0.1.1）保留 pre-execute 兜底；仅 Main 的 resident 长轮次生效，Sub 不触发，guard 异常 fail-open。HTTP 路由 `/agent-identity/*`、`x-dsh-agent-identity` 头、`AGENTS.md` 托管块标记、设置页 section id、DOM 事件/data 属性、locale namespace 与工具/CLI 名保持兼容不变；数据、policy 与提示词无需迁移。
+
+```bash
+# 升级（备份 profile 后；本地源码 checkout 也可重跑 install.sh）
+dsh plugin --profile web add dsh-agent-factory@0.0.8
+# 然后重启 dsh web（加载新版 host 插件代码并注册 finish guard；客户端修复刷新页面即可）并刷新浏览器；确认插件列表为 dsh-agent-factory 且 fiberPhase=active
+```
+
+离线验证：全包测试 **249/249 PASS**（v0.0.7 基线 244 + t63 新增 5 项），`self_test.sh` **149/149**。live 升级后需重启 `dsh web` 才会加载新版 host 插件代码并注册 `registerFinishGuard`；仅刷新页面只对新客户端模块生效。
+
+完整说明与验证记录见 [docs/releases/v0.0.8.md](docs/releases/v0.0.8.md)。
 
 ## 回滚 / 卸载
 

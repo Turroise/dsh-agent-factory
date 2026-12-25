@@ -1,6 +1,6 @@
 # dsh-agent-factory 工具指南
 
-> 适用版本：0.0.7；运行环境：DeepSeek Harness（DSH）0.3.0-rc.4。  
+> 适用版本：0.0.8；运行环境：DeepSeek Harness（DSH）0.3.0-rc.4 / 0.3.0-rc.5。
 > 一句话说明：这份文档帮使用 **dsh-agent-factory（DSH 代理身份与成本闸门）** 的主代理、子代理和用户，看懂它提供的 4 个工具、外部命令行入口、自动行为和会用到的其他工具，知道**什么时候用、用完会发生什么、什么时候不该用**。
 
 ## 适用范围
@@ -207,7 +207,7 @@
 
 | 提供方 | 工具/入口 | 和 dsh-agent-factory 的关系 |
 | --- | --- | --- |
-| dsh-longer-turn（长任务常驻） | `turn_resident_finish`、`turn_resident_wait`、`turn_resident_status` | 主代理调用 `turn_resident_finish` 时触发结束前检查与子代理收口；跨会话待回复会作为等待源保持长轮次；未安装时长轮次相关自动行为自动跳过（fail-open） |
+| dsh-longer-turn（长任务常驻） | `turn_resident_finish`、`turn_resident_wait`、`turn_resident_status` | 主代理调用 `turn_resident_finish` 时触发结束前检查与子代理收口；跨会话待回复会作为等待源保持长轮次；未安装时长轮次相关自动行为自动跳过（fail-open）；v0.0.8 修复 `run_code` 内结束前检查循环；与 dsh-longer-turn v0.1.4+ 的 `registerFinishGuard` 普通结果配合（0.1.1 走 pre-execute 兜底） |
 | dsh-timeline（时间线） | `timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply` | 结束前检查读取时间线未完成项（Review Packet 第 3 项）；未安装时该项显示不可用 |
 | AgentTeams | `agent_teams_*` | 团队成员属于子会话；团队汇报与 `dsh_bridge reply` 二选一，不要双投 |
 | 任务看板 | `task_board_*` | 受保护工具，严格委派下永不拦截；与身份/闸门无直接关系 |
@@ -221,7 +221,7 @@
 4. **待回复与长轮次保持**：跨会话消息会记录“待回复/待裁决”；若目标正在长轮次里，待回复会作为等待源（hold，让长轮次保持打开的后台事项）让长轮次保持打开，对方回复或超时清理后解除；启动时清理过期或已不存在会话的记录。
 5. **严格委派（默认关）**：开启后，对选中工作区（含子目录）内的有效主代理拦截 `write`、`edit`、`apply_patch`、`bash`、`run_code`（默认集）；受保护工具（委派、通信、读取、身份、团队、看板、日程等）永不拦截；子代理免疫；策略修改后下一次工具调用即生效。
 6. **`wait_agent` 禁用（默认开）**：对有效主代理隐藏并拒绝 `wait_agent`（返回 `WAIT_AGENT_DISABLED`），子代理不受影响；关闭设置后恢复可用。
-7. **主代理结束前检查（默认开，仅主代理）**：主代理在长轮次里调用 `turn_resident_finish` 时，若自上次检查后有新的工具工作，插件**不直接结束**，而是返回一份 Review Packet（本轮起始用户要求、当前待办、时间线未完成项、活跃子代理、核对清单），要求主代理核对；未完成则继续内部轮次，完成后再调用一次即可放行。没有新工具工作时重复调用直接放行。子代理不需要这项检查。
+7. **主代理结束前检查（默认开，仅主代理）**：主代理在长轮次里调用 `turn_resident_finish` 时，若自上次检查后有新的工具工作，插件**不直接结束**，而是返回一份 Review Packet（本轮起始用户要求、当前待办、时间线未完成项、活跃子代理、核对清单），要求主代理核对；未完成则继续内部轮次，完成后再调用一次即可放行。没有新工具工作时重复调用直接放行。子代理不需要这项检查。v0.0.8 修复 `run_code` 内结束前检查循环（外层 `run_code`/`cua_run_code` 不计入新工具工作）；与 `dsh-longer-turn` v0.1.4+ 的 `registerFinishGuard` 普通结果配合（以 `{accepted:false, code, message, retryAfterMs?}` 返回 Review Packet/收口等待），0.1.1 走 pre-execute 兼容兜底。
 8. **子代理收口（默认开，仅主代理）**：结束前检查通过后，若仍有活跃子代理，插件先通知它们停止新工作、保存产物并简要回报，等待其结束或宽限期（默认 60 秒）后放行；宽限期满仍未结束的会被强制收口（先尝试长轮次停止，再回退原生中断），失败时放行不阻塞主代理。子代理不需要这项功能。
 9. **失败或关闭时**：任何自动行为都是 fail-open——缺少可选服务（长轮次/时间线/子代理服务）、策略格式异常或钩子抛错时，不会阻塞工具调用，也不会意外结束主代理回合；对应设置关闭后，该行为不再发生。
 
@@ -290,3 +290,4 @@
 | 0.0.5 | 消息呈现可配（身份头开关、`subFeedbackStyle`、`interactionMode`、子代理自主测试） |
 | 0.0.6 | 成本闸门 16 组合矩阵、自定义模型规则、自动低价唤醒；严格委派设置页字段 |
 | 0.0.7 | 包名/仓库改为 `dsh-agent-factory`（工具名、数据目录、提示词标记保持兼容）；新增 4 个子代理/收尾设置（`disableAutoProgressCheck`、`disableWaitAgent`、`finishReview`、`wrapUpSubagents`，默认均开）、主代理结束前检查（Review Packet）与子代理收口、设置页拆分为 5 个分组；新增本工具指南 |
+| 0.0.8 | 兼容 DSH 0.3.0-rc.5：浏览器客户端模块注册 id/`PLUGIN_ID` 改为包名 `dsh-agent-factory`（修复 `client-modules` 加载后未注册）；路由、头、托管块、设置 id、事件/DOM 属性、locale 与工具名保持兼容不变 |

@@ -72,7 +72,7 @@
   - 收工：`bash $DSH_HOME/cost-gate/bin/cost_gate.sh --reason "…"`；长任务包装：`gated_run.sh --reason "…" -- <命令>`
   - 状态/取回：`bash $DSH_HOME/cost-gate/bin/cost_gate_status.sh [now|list|take|count]`
 - **自动暂停**：本插件默认停用（`gate.autoPause.enabled=false`，`gate.sessionPause.mode="disabled"`），不执行全局 pause/resume。外部 `dsh-pause-resume` 插件仍可独立处于激活状态（其手动暂停/恢复不受本插件影响）；本插件不依赖、不自动调用它，其停用或保留由用户/Lead 另行决定。
-- **长轮次（`dsh-longer-turn`）**：过闸会话在软/硬窗触发时不要结束长轮次，由 cost-gate hold probe 将长轮次 park 到低价边界；高价等待期间不要调用 `turn_resident_finish`（低价/完成要结束长轮次时按规则调用：`finishReview` 先返回 Review Packet；`wrapUpSubagents` 通知并收口活跃子代理，含 native 后代与经 `links.json` 关联的 Sub，仅主代理）；另有 `dsh-bridge` pending hold probe（见 §5）。不要仅为看子代理进度挂 watch/sentinel 或轮询（`disableAutoProgressCheck` 控制）。
+- **长轮次（`dsh-longer-turn`）**：过闸会话在软/硬窗触发时不要结束长轮次，由 cost-gate hold probe 将长轮次 park 到低价边界；高价等待期间不要调用 `turn_resident_finish`（低价/完成要结束长轮次时按规则调用：`finishReview` 先返回 Review Packet；`wrapUpSubagents` 通知并收口活跃子代理，含 native 后代与经 `links.json` 关联的 Sub，仅主代理）；另有 `dsh-bridge` pending hold probe（见 §5）。不要仅为看子代理进度挂 watch/sentinel 或轮询（`disableAutoProgressCheck` 控制）。v0.0.8 修复 `run_code` 内结束前检查循环；与 `dsh-longer-turn` v0.1.4+ 的 `registerFinishGuard` 普通结果配合（0.1.1 走 pre-execute 兼容兜底）。
 
 ## 5. 外部 harness（dsh-bridge）与项目/任务管理
 
@@ -88,7 +88,7 @@
 ## 6. 卸载与数据处理边界（摘要）
 
 - 默认卸载保留 `$DSH_HOME/agent-identity/`（policy/registry/links/logs/backups/用户自定义 prompts）与 `$DSH_HOME/cost-gate/` 脚本/数据；仅显式 `--purge`（输入 `PURGE` 确认）删除数据目录；`--purge` 前自动快照到 `$DSH_HOME/agent-identity-backup-purge-<stamp>/`。
-- v0.0.4 运行态 sidecar（v0.0.5/v0.0.6/v0.0.7 未新增 sidecar；v0.0.6 自动低价唤醒只使用可选 Host watchers 服务运行时注册，不落盘本插件 sidecar）（`pending-bridge.json`、`delivery-dedup.json`）同属数据目录：默认卸载保留，`--purge` 删除；手工删除后下次启动按需重建。
+- v0.0.4 运行态 sidecar（v0.0.5/v0.0.6/v0.0.7/v0.0.8 未新增 sidecar；v0.0.6 自动低价唤醒只使用可选 Host watchers 服务运行时注册，不落盘本插件 sidecar）（`pending-bridge.json`、`delivery-dedup.json`）同属数据目录：默认卸载保留，`--purge` 删除；手工删除后下次启动按需重建。
 - 卸载移除本插件写入的两个 `AGENTS.md` managed block、`agent-identity`/`dsh-bridge`/`dsh-brief` wrappers、`policy.json` 兼容软链、legacy-disable 块与未编辑的 `$DSH_HOME/skills/cost-gate/SKILL.md`（用户编辑的保留并告警）；`--remove-plugin` 同时 `dsh plugin --profile web remove dsh-agent-factory`（移除身份 UI 与 `dsh_bridge` 工具）。v0.0.7 起包名/entry id 改为 `dsh-agent-factory`/`agent-factory`，但运行期数据路径（`$DSH_HOME/agent-identity`、`$DSH_HOME/cost-gate`、`$DSH_HOME/skills/cost-gate`）、`DSH_AGENT_*` 环境变量、`/agent-identity/*` 路由、`x-dsh-agent-identity` 头、`agent-identity:*` prompt section、工具/CLI 名与 `AGENTS.md` 托管块标记保持旧标识兼容；旧 profile 请先迁移新包/entry 再用新脚本卸载。
 - 旧 `<!-- dsh:metered-only -->` 块不在本插件管理范围（后续单独清理）。
 - 安装器备份与回滚：`install.sh` 真实模式把本次安装前的文件（含 `$DSH_HOME/AGENTS.md` 原件）统一备份到 `$DSH_HOME/agent-identity/backup/install-<stamp>/`，并打印该目录；`rollback.sh --list --dsh-home "$HOME/.dsh"` 列出可用备份，`rollback.sh --backup <dir> --dsh-home "$HOME/.dsh" --allow-real-profile` 从指定目录恢复（目录名以 `--list` 为准）。

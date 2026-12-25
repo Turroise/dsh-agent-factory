@@ -2,15 +2,15 @@
 
 # dsh-agent-factory (DSH Agent Identity & Cost Gate)
 
-Provides DeepSeek Harness (DSH 0.3.0-rc.4) with per-session identity (Main/Sub, Lead/Member), dynamic Lead identity and delegation charter injection, sender-identity envelopes for cross-session dispatch messages, the `dsh_bridge` tool/CLI, and a cost gate driven by a single `policy.json` source of truth.
+Provides DeepSeek Harness (DSH 0.3.0-rc.4 / 0.3.0-rc.5) with per-session identity (Main/Sub, Lead/Member), dynamic Lead identity and delegation charter injection, sender-identity envelopes for cross-session dispatch messages, the `dsh_bridge` tool/CLI, and a cost gate driven by a single `policy.json` source of truth.
 
-> **Current release: v0.0.7** (2026-12-25). Release notes live only in [GitHub Releases](https://github.com/Turroise/dsh-agent-factory/releases); this repository does not embed a changelog (archive under `docs/releases/`). Since 0.0.7 the package and repository are named **dsh-agent-factory** (the old `dsh-agent-identity` keeps historical versions; see §7).
+> **Current release: v0.0.8** (2026-12-26). Release notes live only in [GitHub Releases](https://github.com/Turroise/dsh-agent-factory/releases); this repository does not embed a changelog (archive under `docs/releases/`). Since 0.0.7 the package and repository are named **dsh-agent-factory** (the old `dsh-agent-identity` keeps historical versions; see §7); 0.0.8 fixes the browser client module registration id under DSH 0.3.0-rc.5 (now the package name `dsh-agent-factory`) and the finish-review loop inside PTC `run_code` (prefers `turnResident.registerFinishGuard` normal results with `dsh-longer-turn` v0.1.4+; older hosts keep the pre-execute fallback), with compatibility identifiers unchanged — see [docs/releases/v0.0.8.md](docs/releases/v0.0.8.md).
 
 ## At a Glance
 
 | Item | Value |
 | --- | --- |
-| DSH baseline | **0.3.0-rc.4**; replaces/patches no official package (pure bundle: `dsh.bundle.patch` + `dsh.client` UI) |
+| DSH baseline | **0.3.0-rc.4 / 0.3.0-rc.5**; replaces/patches no official package (pure bundle: `dsh.bundle.patch` + `dsh.client` UI) |
 | Intrusion level | Writes the cost-gate block + generic identity/delegation/reporting rules block in `$DSH_HOME/AGENTS.md`, `$DSH_HOME/agent-identity/` (policy/prompts/links/skill record/bin/logs/backup), `$DSH_HOME/skills/cost-gate/SKILL.md` and `$DSH_HOME/cost-gate/{bin,lib,policy.json symlink}`; adds the plugin bundle to the profile (`--install-plugin`); does not modify the global DSH install; reversible |
 | Isolated trial | `bash scripts/install.sh --dsh-home /tmp/agent-identity-trial --allow-real-profile` (isolated `DSH_HOME`, never touches the real profile; dry-run by default) |
 | Reversibility | Backup in `$DSH_HOME/agent-identity/backup/`; list backups with `bash scripts/rollback.sh --list --dsh-home "$HOME/.dsh"`, then roll back with `bash scripts/rollback.sh --backup "$HOME/.dsh/agent-identity/backup/install-<stamp>" --dsh-home "$HOME/.dsh" --allow-real-profile` (use the actual directory name from `--list`; it may be `install-*`/`uninstall-*` etc.); uninstall `bash scripts/uninstall.sh --allow-real-profile --remove-plugin`; `dsh web` restart is done by the user |
@@ -45,7 +45,7 @@ Provides DeepSeek Harness (DSH 0.3.0-rc.4) with per-session identity (Main/Sub, 
 
 ## Quick Start
 
-Requirements: DSH **0.3.0-rc.4**, Node.js ≥ 22, bash, `dsh` CLI; no official package is replaced.
+Requirements: DSH **0.3.0-rc.4 / 0.3.0-rc.5**, Node.js ≥ 22, bash, `dsh` CLI; no official package is replaced.
 
 ### 1. Try it in isolation first
 
@@ -166,7 +166,7 @@ Starting with v0.0.7 the package name, npm package, GitHub repository and Cordis
 
 ```bash
 dsh plugin --profile web remove dsh-agent-identity
-dsh plugin --profile web add dsh-agent-factory@0.0.7
+dsh plugin --profile web add dsh-agent-factory@0.0.8
 # Or from a local source checkout:
 bash scripts/install.sh --dry-run
 bash scripts/install.sh --allow-real-profile --install-plugin
@@ -174,7 +174,21 @@ bash scripts/install.sh --allow-real-profile --install-plugin
 
   Restart/reload `dsh web` and confirm the plugin list shows `dsh-agent-factory` (new entry `include:agent-factory`); the old `include:agent-identity` entry must not remain active at the same time.
 - **Kept compatible (unchanged)**: data directory `$DSH_HOME/agent-identity/` (policy, registry, links, prompts, skills record, logs, backup), `$DSH_HOME/cost-gate/`, `$DSH_HOME/skills/cost-gate/`; `DSH_AGENT_*`/`DSH_AGENT_IDENTITY_*` environment variables; `/agent-identity/*` HTTP routes and the `x-dsh-agent-identity` header; `agent-identity:*` prompt section ids; `agent_identity_*`/`dsh_bridge` tool names; `agent-identity`/`dsh-bridge`/`dsh-brief` CLI names; `AGENTS.md` managed-block markers `<!-- dsh-agent-identity:... -->` and the legacy disable block; client settings section ids and `locale` namespace `agent-identity`. The uninstall script now removes the new package name `dsh-agent-factory`; for an old profile complete the migration above first (or uninstall with 0.0.6).
-- **Historical versions**: old tags/Release assets and the old npm package keep their historical names; `docs/releases/v0.0.{1,2,4,5,6}.md` keep their original package names/commands (only repository links point to the new repository).
+- **Historical versions**: old tags/Release assets and the old npm package keep their historical names; `docs/releases/v0.0.{1,2,4,5,6,7}.md` keep their original package names/commands (only repository links point to the new repository).
+
+### 9. v0.0.8 DSH 0.3.0-rc.5 client module registration compatibility and PTC finish-review fix
+
+v0.0.8 contains two fixes. First, DSH 0.3.0-rc.5 client module registration compatibility: the module `id` and `PLUGIN_ID` registered by `lib/client.js` through `window.__ModuleLoader__.load` change from the old `dsh-agent-identity` to the package name `dsh-agent-factory`, fixing DSH 0.3.0-rc.5's `client-modules: could not load "dsh-agent-factory" ... loaded without registering "dsh-agent-factory"` error that left the client plugin inactive. Second, the finish-review loop inside PTC (`run_code`) (t63): outer `run_code`/`cua_run_code` (including MCP aliases such as `mcp__*__cua_run_code`) no longer markProgress (inner tool calls are still counted individually), so a Review Packet returned by `turn_resident_finish` inside PTC is not reset by the enclosing `run_code` into an infinite loop; when the Host (`dsh-longer-turn` v0.1.4+) provides `turnResident.registerFinishGuard(id, fn)`, the plugin registers a guard and finish returns a **normal tool result** `{accepted:false, code, message, retryAfterMs?}` carrying the Review Packet / wrap-up notice / grace wait instead of throwing `ToolCallError` (`retryAfterMs`: Review=0, NOTIFIED/PENDING=remaining grace milliseconds; after the grace expires, subagents are force-closed and finish is allowed); older hosts (e.g. 0.1.1) keep the pre-execute fallback. Only resident long turns of Main are affected; Sub never triggers it; guard exceptions fail open. HTTP routes `/agent-identity/*`, the `x-dsh-agent-identity` header, `AGENTS.md` managed-block markers, settings section ids, DOM events/data attributes, the locale namespace and tool/CLI names stay compatible; data, policy and prompts need no migration.
+
+```bash
+# Upgrade (back up the profile first; a local source checkout can also rerun install.sh)
+dsh plugin --profile web add dsh-agent-factory@0.0.8
+# Then restart dsh web (loads the new host plugin code and registers the finish guard; the client fix only needs a refresh) and refresh the browser; confirm plugin dsh-agent-factory with fiberPhase=active
+```
+
+Offline verification: full suite **249/249 PASS** (v0.0.7 baseline 244 + 5 new t63 tests), `self_test.sh` **149/149**. After a live upgrade, restart `dsh web` to load the new host plugin code and register `registerFinishGuard`; a page refresh alone only updates the client module.
+
+For full notes and verification records see [docs/releases/v0.0.8.md](docs/releases/v0.0.8.md).
 
 ## Rollback / Uninstall
 
