@@ -1,6 +1,6 @@
 #!/bin/bash
 # ============================================================================
-# scripts/uninstall.sh — dsh-agent-identity uninstaller (preflight + optional --purge)
+# scripts/uninstall.sh — dsh-agent-factory uninstaller (preflight + optional --purge)
 #
 # Default is DRY-RUN; every run prints a PREFLIGHT REPORT (what will be removed,
 # what will be kept, backup path, session identity stats, overrides that will
@@ -105,7 +105,7 @@ fi
 # ---------------------------------------------------------------------------
 # Preflight report
 # ---------------------------------------------------------------------------
-say "dsh-agent-identity uninstall (DSH_HOME=$DSH_HOME, mode=$([ "$REAL" -eq 1 ] && echo REAL || echo DRY-RUN), purge=$([ "$PURGE" -eq 1 ] && echo ON || echo off))"
+say "dsh-agent-factory uninstall (DSH_HOME=$DSH_HOME, mode=$([ "$REAL" -eq 1 ] && echo REAL || echo DRY-RUN), purge=$([ "$PURGE" -eq 1 ] && echo ON || echo off))"
 say ""
 say "=== 预检报告 (preflight report) ==="
 outer_n=0; inner_n=0; outer_end_n=0
@@ -135,7 +135,7 @@ if [ "$REMOVE_LEGACY_BLOCK" -eq 1 ] && [ -f "$PATCH" ] && grep -qF "$B_BEGIN" "$
   say "  - legacy-disable block in $PATCH"
 fi
 if [ "$REMOVE_PLUGIN" -eq 1 ]; then
-  say "  - profile plugin package dsh-agent-identity (dsh plugin --profile $PROFILE remove)"
+  say "  - profile plugin package dsh-agent-factory (dsh plugin --profile $PROFILE remove)"
 fi
 if [ "$PURGE" -eq 1 ]; then
   if [ -d "$ID_HOME" ]; then
@@ -379,9 +379,9 @@ fi
 # 6) optional plugin removal ---------------------------------------------------
 if [ "$REMOVE_PLUGIN" -eq 1 ]; then
   if [ "$REAL" -eq 1 ]; then
-    dsh plugin --profile "$PROFILE" remove dsh-agent-identity || { echo "uninstall.sh: plugin removal failed" >&2; exit 1; }
+    dsh plugin --profile "$PROFILE" remove dsh-agent-factory || { echo "uninstall.sh: plugin removal failed" >&2; exit 1; }
   else
-    say "[dry-run] dsh plugin --profile $PROFILE remove dsh-agent-identity"
+    say "[dry-run] dsh plugin --profile $PROFILE remove dsh-agent-factory"
   fi
 fi
 

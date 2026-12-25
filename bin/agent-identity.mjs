@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// bin/agent-identity.mjs — shared CLI for dsh-agent-identity (JS + BASH).
+// bin/agent-identity.mjs — shared CLI for dsh-agent-factory (JS + BASH).
 //
 // Subcommands:
 //   eval             evaluate the cost-gate role+model matrix for one session/time

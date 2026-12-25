@@ -23,7 +23,7 @@ cg_find_agent_identity_cli() {
   for c in \
     "${DSH_HOME:-$HOME/.dsh}/agent-identity/bin/agent-identity" \
     "${DSH_HOME:-$HOME/.dsh}/agent-identity/bin/agent-identity.mjs" \
-    "${DSH_HOME:-$HOME/.dsh}/profiles/web/node_modules/dsh-agent-identity/bin/agent-identity.mjs" \
+    "${DSH_HOME:-$HOME/.dsh}/profiles/web/node_modules/dsh-agent-factory/bin/agent-identity.mjs" \
     "$dir/../../../bin/agent-identity.mjs"; do
     if [ -f "$c" ] || [ -x "$c" ]; then
       printf '%s' "$c"

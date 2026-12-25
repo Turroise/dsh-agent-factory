@@ -21,7 +21,7 @@ if [ -z "$CLI" ]; then
   for __c in \
     "$ORIG_DSH_HOME/agent-identity/bin/agent-identity" \
     "$ROOT/bin/agent-identity.mjs" \
-    "$ORIG_DSH_HOME/profiles/web/node_modules/dsh-agent-identity/bin/agent-identity.mjs"; do
+    "$ORIG_DSH_HOME/profiles/web/node_modules/dsh-agent-factory/bin/agent-identity.mjs"; do
     if [ -f "$__c" ] || [ -x "$__c" ]; then CLI="$__c"; break; fi
   done
 fi

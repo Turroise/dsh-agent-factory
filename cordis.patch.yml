@@ -1,8 +1,9 @@
-# dsh-agent-identity bundle patch: inserts the host plugin row into the loader tree.
+# dsh-agent-factory bundle patch: inserts the host plugin row into the loader tree.
 # The client entry is declared through package.json `dsh.client` and `exports["./client"]`.
-# Policy and registry live under `$DSH_HOME/agent-identity/` (config.home); no machine paths here.
+# Policy and registry live under `$DSH_HOME/agent-identity/` (config.home; data-path
+# compatibility kept across the 0.0.7 rename); no machine paths here.
 - insert:
-    - id: agent-identity
-      name: dsh-agent-identity
+    - id: agent-factory
+      name: dsh-agent-factory
       config:
         home: !!js dshHomePath('agent-identity')

@@ -69,13 +69,13 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          EXISTING_VERSION="$(npm view "dsh-agent-identity@${VERSION}" version 2>/dev/null || true)"
+          EXISTING_VERSION="$(npm view "dsh-agent-factory@${VERSION}" version 2>/dev/null || true)"
           if [ "${EXISTING_VERSION}" = "${VERSION}" ]; then
             echo "already=true" >> "${GITHUB_OUTPUT}"
-            echo "dsh-agent-identity@${VERSION} is already published on npm; skipping publish."
+            echo "dsh-agent-factory@${VERSION} is already published on npm; skipping publish."
           else
             echo "already=false" >> "${GITHUB_OUTPUT}"
-            echo "dsh-agent-identity@${VERSION} is not published yet; continuing."
+            echo "dsh-agent-factory@${VERSION} is not published yet; continuing."
           fi
 
       - name: Pack dry run

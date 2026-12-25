@@ -37,7 +37,8 @@ bash $DSH_HOME/cost-gate/bin/enter_cheap.sh --reason "<这轮要干什么>"
 - 后台 job 完成会唤醒付费会话，所以“醒来时是否低价”由哨兵或注入行把关；优先用**闸门哨兵**（下节）把唤醒推迟到低价时段。
 - 长轮次（turn-resident / 常驻长轮次）：注入行报高价时**不要调用 `turn_resident_finish`、不要结束长轮次**；可以停止工具调用并用一两句说明等待（cost-gate hold 会让宿主 park 本长轮次，等待期零模型请求），或调用
   `turn_resident_wait({timeoutMs: <到下一低价的毫秒数>, reason: "cost-gate wait until <next_cheap>"})`，也可绑定 `sources:["probe:cost-gate"]`。低价窗口开始后在同一长轮次内被唤醒继续。
-- 哨兵/watch 触发会把唤醒消息投递进正在保持的长轮次（同一 turn）；不要另起新会话。
+- 本条“不要调用 `turn_resident_finish`”只适用于**高价等待期间**；低价/任务完成要结束长轮次时，按插件规则调用 `turn_resident_finish`（若启用结束前检查 `finishReview`，插件会先返回 Review Packet，核对本轮起始要求、todo 与 timeline 未完成项后再调用）。
+- 哨兵/watch 触发会把唤醒消息投递进正在保持的长轮次（同一 turn）；不要另起新会话。不要仅为查看子代理进度而挂 watch/sentinel 或轮询（详见插件注入的 Main 规则；由 `disableAutoProgressCheck` 设置控制）。
 
 ## 4. 闸门哨兵（把唤醒推迟到低价）
 

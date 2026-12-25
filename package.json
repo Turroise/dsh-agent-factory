@@ -1,25 +1,27 @@
 {
-  "name": "dsh-agent-identity",
-  "version": "0.0.6",
-  "description": "Session identity (Main/Lead, Sub/Member), cross-session message identity, dsh-bridge tools/CLI, and a policy-driven cost gate for DeepSeek Harness.",
+  "name": "dsh-agent-factory",
+  "version": "0.0.7",
+  "description": "Agents bridge for DeepSeek Harness: session identity (Main/Lead, Sub/Member), cross-session message identity, dsh-bridge tools/CLI, and a policy-driven cost gate.",
   "icon": "./icon.svg",
   "keywords": [
     "dsh",
     "dsh-plugin",
     "deepseek-harness",
-    "agent-identity",
+    "dsh-agent-factory",
+    "agent-factory",
     "cost-gate",
-    "dsh-bridge"
+    "dsh-bridge",
+    "agent-identity"
   ],
   "author": "Turroise",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Turroise/dsh-agent-identity.git"
+    "url": "git+https://github.com/Turroise/dsh-agent-factory.git"
   },
-  "homepage": "https://github.com/Turroise/dsh-agent-identity#readme",
+  "homepage": "https://github.com/Turroise/dsh-agent-factory#readme",
   "bugs": {
-    "url": "https://github.com/Turroise/dsh-agent-identity/issues"
+    "url": "https://github.com/Turroise/dsh-agent-factory/issues"
   },
   "publishConfig": {
     "access": "public"
@@ -39,6 +41,7 @@
     "bin",
     "scripts",
     "locale",
+    "docs",
     "icon.svg",
     "README.md",
     "README.en.md",

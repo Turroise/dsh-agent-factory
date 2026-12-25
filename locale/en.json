@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Agent Identity & Cost Gate (dsh-agent-identity)",
+    "title": "Agent Identity & Cost Gate (dsh-agent-factory)",
     "description": "Resolves Main/Sub and Lead/Member identity per DSH session, grants Lead identity and a delegation charter dynamically, envelopes cross-session messages with sender identity, provides the dsh-bridge tool/CLI, and enforces a policy.json-driven cost gate."
   }
 }

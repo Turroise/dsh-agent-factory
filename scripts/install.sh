@@ -1,6 +1,6 @@
 #!/bin/bash
 # ============================================================================
-# scripts/install.sh — dsh-agent-identity cost-gate sidecar installer
+# scripts/install.sh — dsh-agent-factory cost-gate sidecar installer
 #
 # Default is DRY-RUN. Real writes require --allow-real-profile (R2) and are
 # backed up under $DSH_HOME/agent-identity/backup/install-<timestamp>/.
@@ -97,7 +97,7 @@ backup_file() { # backup one existing path preserving relative layout under $BAC
   fi
 }
 
-say "dsh-agent-identity install (plugin: $PLUGIN_ROOT)"
+say "dsh-agent-factory install (plugin: $PLUGIN_ROOT)"
 say "DSH_HOME=$DSH_HOME  mode=$([ "$REAL" -eq 1 ] && echo REAL || echo DRY-RUN)  profile=$PROFILE"
 if ! command -v "$NODE_BIN" >/dev/null 2>&1; then
   echo "install.sh: node not found (DSH_NODE_EXECUTABLE=$NODE_BIN)" >&2
