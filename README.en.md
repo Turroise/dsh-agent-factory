@@ -4,7 +4,9 @@
 
 Provides DeepSeek Harness (DSH 0.3.0-rc.4 / 0.3.0-rc.5) with per-session identity (Main/Sub, Lead/Member), dynamic Lead identity and delegation charter injection, sender-identity envelopes for cross-session dispatch messages, the `dsh_bridge` tool/CLI, and a cost gate driven by a single `policy.json` source of truth.
 
-> **Current release: v0.0.8** (2026-12-26). Release notes live only in [GitHub Releases](https://github.com/Turroise/dsh-agent-factory/releases); this repository does not embed a changelog (archive under `docs/releases/`). Since 0.0.7 the package and repository are named **dsh-agent-factory** (the old `dsh-agent-identity` keeps historical versions; see §7); 0.0.8 fixes the browser client module registration id under DSH 0.3.0-rc.5 (now the package name `dsh-agent-factory`) and the finish-review loop inside PTC `run_code` (prefers `turnResident.registerFinishGuard` normal results with `dsh-longer-turn` v0.1.4+; older hosts keep the pre-execute fallback), with compatibility identifiers unchanged — see [docs/releases/v0.0.8.md](docs/releases/v0.0.8.md).
+> **Current release: v0.0.9** (2026-12-26). Release notes live only in [GitHub Releases](https://github.com/Turroise/dsh-agent-factory/releases); this repository does not embed a changelog (archive under `docs/releases/`). Since 0.0.7 the package and repository are named **dsh-agent-factory** (the old `dsh-agent-identity` keeps historical versions; see §7); 0.0.8 fixes the browser client module registration id under DSH 0.3.0-rc.5 (now the package name `dsh-agent-factory`) and the finish-review loop inside PTC `run_code` (prefers `turnResident.registerFinishGuard` normal results with `dsh-longer-turn` v0.1.4+; older hosts keep the pre-execute fallback), with compatibility identifiers unchanged — see [docs/releases/v0.0.8.md](docs/releases/v0.0.8.md).
+
+> **v0.0.9 fix**: historical sessions showed "Identity unavailable" in the session header badge and `GET /agent-identity/session?sessionId=...` returned 404. Root cause: old sessions are not in the live sessions/agents lists, and `ensureObserved` only inspected live sessions/registry, returning null. It is now async: the live fast path stays first; on a miss it reads persisted session records through `ctx.sessionQuery.listSessions()` and calls `observe()` (preserving origin/delegationDepth/parentSession/title, so old subagent/child origins are not misclassified as Main); if still unresolved it falls back to a minimal synthetic header resolved as auto Main (only the first occurrence logs a warning); all async call sites now `await` it. Upgrading requires **restarting `dsh web`** to load the new Host code (client unchanged); no data/policy/config migration — see [docs/releases/v0.0.9.md](docs/releases/v0.0.9.md).
 
 ## At a Glance
 
@@ -166,7 +168,7 @@ Starting with v0.0.7 the package name, npm package, GitHub repository and Cordis
 
 ```bash
 dsh plugin --profile web remove dsh-agent-identity
-dsh plugin --profile web add dsh-agent-factory@0.0.8
+dsh plugin --profile web add dsh-agent-factory@0.0.9
 # Or from a local source checkout:
 bash scripts/install.sh --dry-run
 bash scripts/install.sh --allow-real-profile --install-plugin
@@ -189,6 +191,20 @@ dsh plugin --profile web add dsh-agent-factory@0.0.8
 Offline verification: full suite **249/249 PASS** (v0.0.7 baseline 244 + 5 new t63 tests), `self_test.sh` **149/149**. After a live upgrade, restart `dsh web` to load the new host plugin code and register `registerFinishGuard`; a page refresh alone only updates the client module.
 
 For full notes and verification records see [docs/releases/v0.0.8.md](docs/releases/v0.0.8.md).
+
+### 10. v0.0.9 historical-session identity badge 404 fix
+
+Opening a historical session showed "Identity unavailable" in the session header badge, with `GET /agent-identity/session?sessionId=<old>` returning 404: old sessions are not in the live sessions/agents lists, and `ensureObserved` only inspected live sessions/registry, returning null. v0.0.9 makes `ensureObserved` async and keeps the live fast path (`sessions.get` / `agents.get` / `service.status`); on a miss it reads persisted session records via `ctx.sessionQuery.listSessions()`, matches `record.header.id`, and calls `service.observe({ sessionId, header, cwd })` (preserving origin/delegationDepth/parentSession/title, so subagent/child origins of old sessions are not misclassified as Main); if `sessionQuery` is unavailable or still has no match, it observes a minimal synthetic header `{ id }` with `cwd: ''` resolved as auto Main (only the first occurrence logs a warning); only invalid input such as an empty `sessionId` still fails. `agent_identity_status`/`agent_identity_override`, `GET /agent-identity/session`, `POST /agent-identity/session/override`, and `dsh_bridge` send sender resolution now `await` it. HTTP routes `/agent-identity/*`, the `x-dsh-agent-identity` header, `AGENTS.md` managed-block markers, settings section ids, DOM attributes, locale namespace and tool/CLI names stay compatible; data, policy, config and prompts need no migration; the client is unchanged.
+
+```bash
+# Upgrade (back up the profile first; a local source checkout can also rerun install.sh)
+dsh plugin --profile web add dsh-agent-factory@0.0.9
+# Then restart dsh web to load the new Host code (client unchanged, no rebuild/extra refresh needed); confirm plugin dsh-agent-factory with fiberPhase=active
+```
+
+Offline verification: full suite **254/254 PASS** (v0.0.8 baseline 249 + 5 new t65 tests), `self_test.sh` **149/149**. After a live upgrade, `dsh web` must be restarted to load the new Host code.
+
+For full notes and verification records see [docs/releases/v0.0.9.md](docs/releases/v0.0.9.md).
 
 ## Rollback / Uninstall
 

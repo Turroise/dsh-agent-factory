@@ -4,7 +4,9 @@
 
 为 DeepSeek Harness（DSH 0.3.0-rc.4 / 0.3.0-rc.5）提供会话身份判定（Main/Sub、Lead/Member）、Lead 身份与委派章程动态授予、跨会话派工消息身份信封、`dsh_bridge` 工具/CLI，以及由 `policy.json` 单一真源驱动的成本闸门。
 
-> **当前发布版本：v0.0.8**（2026-12-26）。各版本说明只在 [GitHub Releases](https://github.com/Turroise/dsh-agent-factory/releases) 维护；本仓库不嵌入 changelog（归档见 `docs/releases/`）。0.0.7 起包名/仓库名改为 **dsh-agent-factory**（旧 `dsh-agent-identity` 保留历史版本，见 §7）；0.0.8 修复 DSH 0.3.0-rc.5 下浏览器客户端模块注册 id（改为包名 `dsh-agent-factory`）以及 PTC `run_code` 内结束前检查循环（优先 `turnResident.registerFinishGuard` 普通结果，需 `dsh-longer-turn` v0.1.4+；旧版保留 pre-execute 兜底），兼容标识不变，见 [docs/releases/v0.0.8.md](docs/releases/v0.0.8.md)。
+> **当前发布版本：v0.0.9**（2026-12-26）。各版本说明只在 [GitHub Releases](https://github.com/Turroise/dsh-agent-factory/releases) 维护；本仓库不嵌入 changelog（归档见 `docs/releases/`）。0.0.7 起包名/仓库名改为 **dsh-agent-factory**（旧 `dsh-agent-identity` 保留历史版本，见 §7）；0.0.8 修复 DSH 0.3.0-rc.5 下浏览器客户端模块注册 id（改为包名 `dsh-agent-factory`）以及 PTC `run_code` 内结束前检查循环（优先 `turnResident.registerFinishGuard` 普通结果，需 `dsh-longer-turn` v0.1.4+；旧版保留 pre-execute 兜底），兼容标识不变，见 [docs/releases/v0.0.8.md](docs/releases/v0.0.8.md)。
+
+> **v0.0.9 修复**：打开历史旧会话时会话头身份徽标显示「身份不可用 / Identity unavailable」、`GET /agent-identity/session?sessionId=...` 返回 404。根因是旧会话不在 live sessions/agents 列表，`ensureObserved` 仅查 live 会话/注册表而返回 null。现改为 async：先走 live 快路径；未命中时经 `ctx.sessionQuery.listSessions()` 读取持久化会话记录并 `observe()`（保留 origin/delegationDepth/parentSession/title，旧 subagent/child 不被误判为 Main）；仍找不到时合成最小 header 兜底为 auto Main（首次仅 `logWarn` 一次）；所有异步调用点已补 `await`。升级需**重启 `dsh web`** 加载新 Host 代码（客户端无改动）；无数据/policy/配置迁移，见 [docs/releases/v0.0.9.md](docs/releases/v0.0.9.md)。
 
 ## 速览
 
@@ -166,7 +168,7 @@ v0.0.7 起包名、npm 包、GitHub 仓库与 Cordis bundle/entry id 改为 `dsh
 
 ```bash
 dsh plugin --profile web remove dsh-agent-identity
-dsh plugin --profile web add dsh-agent-factory@0.0.8
+dsh plugin --profile web add dsh-agent-factory@0.0.9
 # 或在本地源码 checkout 重跑：
 bash scripts/install.sh --dry-run
 bash scripts/install.sh --allow-real-profile --install-plugin
@@ -189,6 +191,20 @@ dsh plugin --profile web add dsh-agent-factory@0.0.8
 离线验证：全包测试 **249/249 PASS**（v0.0.7 基线 244 + t63 新增 5 项），`self_test.sh` **149/149**。live 升级后需重启 `dsh web` 才会加载新版 host 插件代码并注册 `registerFinishGuard`；仅刷新页面只对新客户端模块生效。
 
 完整说明与验证记录见 [docs/releases/v0.0.8.md](docs/releases/v0.0.8.md)。
+
+### 10. v0.0.9 历史旧会话身份徽标 404 修复
+
+打开历史旧会话时会话头身份徽标显示「身份不可用 / Identity unavailable」，控制台 `GET /agent-identity/session?sessionId=<old>` 返回 404：旧会话不在 live sessions/agents 列表，`ensureObserved` 仅查 live 会话/注册表而返回 null。v0.0.9 将 `ensureObserved` 改为 async，保留原 live 快路径（`sessions.get` / `agents.get` / `service.status`）；未命中时经 `ctx.sessionQuery.listSessions()` 读取持久化会话记录，按 `record.header.id` 匹配后 `service.observe({ sessionId, header, cwd })`（保留 origin/delegationDepth/parentSession/title，旧会话的 subagent/child origin 不会被误判为 Main）；若 `sessionQuery` 不可用或仍找不到，则合成最小 header `observe({ sessionId, header: { id }, cwd: '' })` 返回 auto Main（首次仅 `logWarn` 一次）；只有 `sessionId` 为空等才失败。`agent_identity_status`/`agent_identity_override`、`GET /agent-identity/session`、`POST /agent-identity/session/override` 与 `dsh_bridge` send 的发送者解析均已补 `await`。HTTP 路由 `/agent-identity/*`、`x-dsh-agent-identity` 头、`AGENTS.md` 托管块标记、设置页 section id、DOM 属性、locale namespace 与工具/CLI 名保持兼容不变；数据、policy、配置与提示词无需迁移；客户端无改动。
+
+```bash
+# 升级（备份 profile 后；本地源码 checkout 也可重跑 install.sh）
+dsh plugin --profile web add dsh-agent-factory@0.0.9
+# 然后重启 dsh web 加载新版 Host 代码（客户端无改动，无需重建/额外刷新）；确认插件列表为 dsh-agent-factory 且 fiberPhase=active
+```
+
+离线验证：全包测试 **254/254 PASS**（v0.0.8 基线 249 + t65 新增 5 项），`self_test.sh` **149/149**。live 升级后必须重启 `dsh web` 才会加载新版 Host 代码。
+
+完整说明与验证记录见 [docs/releases/v0.0.9.md](docs/releases/v0.0.9.md)。
 
 ## 回滚 / 卸载
 

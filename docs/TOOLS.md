@@ -1,6 +1,6 @@
 # dsh-agent-factory 工具指南
 
-> 适用版本：0.0.8；运行环境：DeepSeek Harness（DSH）0.3.0-rc.4 / 0.3.0-rc.5。
+> 适用版本：0.0.9；运行环境：DeepSeek Harness（DSH）0.3.0-rc.4 / 0.3.0-rc.5。
 > 一句话说明：这份文档帮使用 **dsh-agent-factory（DSH 代理身份与成本闸门）** 的主代理、子代理和用户，看懂它提供的 4 个工具、外部命令行入口、自动行为和会用到的其他工具，知道**什么时候用、用完会发生什么、什么时候不该用**。
 
 ## 适用范围
@@ -291,3 +291,4 @@
 | 0.0.6 | 成本闸门 16 组合矩阵、自定义模型规则、自动低价唤醒；严格委派设置页字段 |
 | 0.0.7 | 包名/仓库改为 `dsh-agent-factory`（工具名、数据目录、提示词标记保持兼容）；新增 4 个子代理/收尾设置（`disableAutoProgressCheck`、`disableWaitAgent`、`finishReview`、`wrapUpSubagents`，默认均开）、主代理结束前检查（Review Packet）与子代理收口、设置页拆分为 5 个分组；新增本工具指南 |
 | 0.0.8 | 兼容 DSH 0.3.0-rc.5：浏览器客户端模块注册 id/`PLUGIN_ID` 改为包名 `dsh-agent-factory`（修复 `client-modules` 加载后未注册）；路由、头、托管块、设置 id、事件/DOM 属性、locale 与工具名保持兼容不变 |
+| 0.0.9 | 修复旧会话（未加载到 live 会话列表的历史会话）身份徽标 404 显示「身份不可用」：经 `ctx.sessionQuery.listSessions()` 读取持久化会话记录还原 header，仍不可得时兜底合成 auto Main header |

@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-factory",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "description": "Agents bridge for DeepSeek Harness: session identity (Main/Lead, Sub/Member), cross-session message identity, dsh-bridge tools/CLI, and a policy-driven cost gate.",
   "icon": "./icon.svg",
   "keywords": [
