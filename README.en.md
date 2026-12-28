@@ -16,13 +16,140 @@ This plugin started from an attempt to proxy agy's (Antigravity's) Gemini into D
 
 We also really admire the workflow innovations from bot-plugin developers. For personal, complex workflows, however, there is still a lot of review and checking of what subagents actually did; we prefer treating a session itself as the main agent and having that main agent drive a team workflow. That is the idea behind this plugin.
 
-## Highlights and Usage Tips
+## Usage
 
-- **External agents work with DSH**: external agents can talk to the "big fat whale" in DSH fairly smoothly through `dsh-bridge`. Install this plugin in DSH first, then tell the model acting as the main agent in your external agent/harness tool: `请你读取本地dsh安装的插件dsh-agent-factory的dsh-bridge工具，后续和dsh的子代理团队进行沟通时可以用这个工具` ("please read the dsh-bridge tool of the locally installed DSH plugin dsh-agent-factory; you can use this tool later to communicate with DSH's subagent team").
-- **Identity badge and automatic resolution**: after installation, the current session's identity appears above the conversation; it is resolved automatically by default and can also be switched with a click. The plugin infers Main vs Sub from the `.git` workspace hierarchy.
-- **Recommended two-level `.git` workspace layout**: using `.git` for project management is strongly recommended; define at least a **project** level and a **task** level (the names themselves are arbitrary and do not affect identity resolution). Consider a fixed workspace-creation script that writes a project-level and a task-level `AGENTS.md`: DSH reads `AGENTS.md` from the user level down to the current workspace, so a project session reads user + project instructions, and a task session reads user + project + task instructions. A task-level session created by a project-level Main via `dsh-bridge` then defaults to the Sub identity.
-- **Theme support**: matches the default DSH theme and also supports the [dsh-claude-style](https://github.com/Nwflower/dsh-claude-style) theme.
-- **Recommended pairing**: use with [AgentTeams](https://github.com/NanmiCoder/dsh-agent-teams) so Sub sessions can further split their tasks into finer-grained work.
+This section covers the everyday entry points: using the plugin natively in DSH, using it from an external agent/harness, how Sub agents hand off results, and the settings pages and cost gate.
+
+### 1. Using natively in DSH
+
+After installation, send your request directly to the session acting as Main — whether the Main model behind it is large or small. Driven by the system prompt the plugin injects dynamically (Lead identity and delegation charter, plus per-turn coordination rules), Main plans the work, splits it, dispatches it and accepts the results:
+
+- Heavy, repetitive and hands-on work goes to Sub agents (native `subagent` / `subagent_fork`, or a new Sub session via `dsh_bridge create`, optionally together with AgentTeams and the task board); Main keeps decision-making, dispatch, evidence checking and wrap-up, and **does not execute heavy work itself by default**.
+- Identity is resolved automatically: a Main/Sub badge appears in the session header and can be clicked to switch or restore auto. By default the `.git` workspace hierarchy gives two levels — the git root is **project level**, a true subdirectory is **task level**; sessions created by bridge default to Sub, sessions created by the user default to Main. Using `.git` to define these two levels and giving each its own `AGENTS.md` is recommended (DSH reads instructions from user level down to the current workspace), so a task-level session created by a project-level Main automatically gets the Sub identity and task-level instructions.
+- The UI matches the default DSH theme and also supports [dsh-claude-style](https://github.com/Nwflower/dsh-claude-style). Recommended pairing: [AgentTeams](https://github.com/NanmiCoder/dsh-agent-teams) (Subs can split work further) and optionally `dsh-longer-turn` (long turns).
+
+To enforce at the tool layer that Main only acts as Lead, open Settings → "Identity & prompts → Strict delegation", turn on strict delegation and select the active workspaces:
+
+- **Strict delegation only (off by default)**: for an effective Main inside the selected workspaces and their subdirectories, blocks `write`, `edit`, `apply_patch`, `bash`, `run_code`. Protected tools (delegation, messaging, identity, team, task board, schedule, etc.) are never blocked, and **read tools `read`, `grep`, `glob` remain allowed by default**. Only an effective Main is restricted; Subs are immune; changes apply immediately after saving. Strict delegation does nothing until at least one workspace is selected.
+- **Advisor-only Main (no read tools)** (`delegation.advisorOnly`, off by default): takes effect only when strict delegation is on and at least one workspace is selected (the switch in Settings is locked when strict delegation is off). When on, it additionally blocks `read`, `grep` and `glob` for Main, so Main acts only as advisor / pure Lead and all reading, searching and execution go to Subs; delegation and messaging tools such as `dsh_bridge`, `subagent` and `agent_identity_*` remain available. The idea is to cut the tokens Main would spend reading directly and reduce cost, but **Main can no longer read results or evidence itself and can only rely on Sub summaries, which may hurt task quality or cause goal drift**. Whether to enable it is the user's decision, and the plugin accepts no responsibility for the consequences of enabling it; if you do enable it, set up clear handoff and acceptance requirements (and a way to split work further, such as AgentTeams).
+
+#### Interaction modes and Sub handoff
+
+A Sub can hand off its result in three ways:
+
+1. **Markdown files on disk (handoff / acceptance evidence)**: the main path in the default monitoring mode (`monitoring`). The Sub writes conclusions, artifact paths, commands run and pass/fail results into a handoff file or acceptance marker; Main then independently checks the evidence and does not treat "done" as acceptance.
+2. **`dsh_bridge` messages (DSH only)**: available between DSH sessions. A Sub uses `reply` to send a summary to its Lead/creator or last contact (same-content messages dedupe within 60 seconds), Main dispatches with `send`, and `create` registers the new session as Sub by default. At most one final report per task; if a result already arrived via AgentTeams or a handoff file, do not send it again with `reply`/`escalate`.
+3. **Major gate `[NEED_LEAD_DECISION]`**: only for major decisions that affect follow-up work or acceptance — use `escalate` (which prepends `[NEED_LEAD_DECISION]`) or a `reply` starting with a bare `[NEED_LEAD_DECISION]`, stating context, options and recommendation. Small gates are decided by the Sub and recorded with a reason. After the gate, Lead gives a verdict (continue / wrap up) and the Sub keeps its long turn open while waiting.
+
+The two interaction modes are mutually exclusive and equal in priority; switch in Settings → "Subagents & interaction → Interaction mode" and it applies from the next turn:
+
+- **Monitoring (`monitoring`, default)**: the Sub writes results to handoff/acceptance markers and sends at most one summary; by default Main does not proactively or periodically check Sub progress (`disableAutoProgressCheck` on by default: no polling, no sleeping, no watch/sentinel just to watch progress — it relies on Sub/team reports or an explicit user request), and `wait_agent` is disabled for Main by default.
+- **Bidirectional (`bidirectional`)**: Main and Sub exchange `dsh_bridge` messages directly (steered by default); Sub feedback shows as "Request receipt" by default (can be changed to a plain bubble). Both modes keep small-gate self-decision, the major-gate `[NEED_LEAD_DECISION]` path and at most one final report.
+
+### 2. Using from an external agent / harness
+
+Install and enable this plugin in DSH first, then send the following full instruction to the model acting as Main in your external agent/harness:
+
+> 请你读取本地dsh安装的插件dsh-agent-factory的dsh-bridge工具，后续和dsh的子代理团队进行沟通时可以用这个工具。
+
+External harnesses use the CLI entry `$DSH_HOME/agent-identity/bin/dsh-bridge` (usually `~/.dsh/agent-identity/bin/dsh-bridge`, alongside `dsh-brief` and `agent-identity`); tell the external model that path. Common actions: `list`, `read`, `send`, `reply`, `escalate`, `create` (Sub by default), `wait`, `brief`; `reply`/`escalate` accept an explicit `--session <sid>` target; when omitted, the target is resolved from `--from-session` / `DSH_SESSION_ID` (Lead/creator, then the last inbound session). `send` still runs the cost-gate check for the target session, while `reply`/`escalate` skip the gate. Uninstalling the plugin removes the CLI, so external harnesses must stop using it.
+
+> [!NOTE]
+> When letting **agy** act as Main and call DSH Subs, explicitly state in the agy session that **DSH sessions must not call `agy -p` or `agy acp`**. Community reports indicate `agy -p` / `agy acp` can trigger Google risk-control account bans with a small probability; the recommended pattern is for agy, as Main, to communicate with the DSH Sub team through the `dsh-bridge` CLI.
+
+### 3. Settings pages and options
+
+Settings live under "Agent identity" in the sidebar and are split into five top-level pages. Each page has its own save/reset control, and **changes apply immediately after saving, without a restart** (you can also use the `agent_identity_policy` tool or edit `policy.json` directly).
+
+**Identity & prompts**
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| Strict delegation `delegation.strict` | Off | When on, blocks the configured tools for an effective Main inside the selected workspaces; when off, advisory mode only (delegation guidance, no blocking) |
+| Workspaces `delegation.strictWorkspaces` | Empty | Workspaces (and subdirectories) where strict delegation and advisor-only mode apply; empty means strict delegation applies nowhere |
+| Blocked tools `delegation.blockedTools` | `write`/`edit`/`apply_patch`/`bash`/`run_code` | Tools Main cannot call in strict mode (read-only display; protected tools are never blocked) |
+| Advisor-only Main (no read tools) `delegation.advisorOnly` | Off | Requires strict delegation on with a workspace selected; additionally blocks `read`/`grep`/`glob` for Main; locked when strict delegation is off |
+| Lead delegation charter `identity.lead.charterEnabled` | On | Dynamically injects the Lead delegation charter into Main (never written to history or static instructions) |
+| Subagent autonomous testing decisions `identity.subagentAutonomousTesting` | On | When on, a Sub facing local details/minor issues may dispatch a sub-team for functional regression, A/B, boundary-error and performance-consistency checks and accept the results before deciding; when off, it decides directly or escalates |
+
+**Subagents & interaction**
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| Interaction mode `identity.interactionMode` | `monitoring` | Monitoring + handoff / `[NEED_LEAD_DECISION]`, or Main↔Sub two-way messages; choose one |
+| Sub feedback presentation `identity.subFeedbackStyle` | `request` | How Sub→Main feedback appears: `request` ("Request receipt") or `bubble` (plain bubble); editable only in bidirectional mode, frozen in monitoring mode and not submitted on save |
+| Keep identity header on Main messages `identity.messageHeaders.main` | On | Messages from Main keep the Lead identity header; when off, body only |
+| Keep identity header on Sub messages `identity.messageHeaders.sub` | On | Messages from Sub keep the Sub identity header; when off, body only |
+| Disable automatic Sub progress checks `subagents.disableAutoProgressCheck` | On | Main does not proactively/periodically check Sub progress: no polling, no sleep-polling, no watch/sentinel for progress; when off, checking is allowed |
+| Disable `wait_agent` tool `subagents.disableWaitAgent` | On | Hides and rejects `wait_agent` for Main (Subs are unaffected); when off, Main may use it |
+| Identity switch warning toast `identity.toastWarnings` | On | Shows a 5-second warning with a "Restore auto" action when a runtime Sub is manually set to Main |
+
+**Long-turn wrap-up** (applies only to Main in long turns; Subs never enable these)
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| Pre-finish review `subagents.finishReview` | On | Before Main calls `turn_resident_finish`, returns a Review Packet checking this turn's user request, todo list and unfinished timeline items, and continues if anything is unfinished; a repeat call with no new tool work is let through |
+| Wrap up active Subagents before finishing `subagents.wrapUpSubagents` | On | Before Main ends a long turn, notifies active Subs to stop new work, save artifacts and report briefly, then proceeds after they settle or a 60-second grace period; fail-open on errors |
+
+**Cost gate**
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| Cost gate master switch `gate.enabled` | On | When off, every session passes directly; when on, the matrix and custom rules decide (local models always bypass) |
+| Identity and schedule matrix `gate.identityMatrix` | `*.scheduled=true`, `*.unscheduled=false` | The 16-combination matrix (see section 4); on = models of that price-window type pass the gate for that combination, off = pass directly |
+| Custom provider/model rules `gate.modelGateRules` | Empty | Overrides the matrix and built-in schedules per provider + model: "Pass cost gate" on = every price window of that route passes the gate, off = pass directly; `*` wildcards supported |
+
+**Registry & maintenance**
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| Session-registry retention days `identity.registryRetentionDays` | 30 | Days to retain old session-registry entries (integer, at least 1) |
+
+### 4. Cost gate
+
+**Background**: some Chinese models (such as DeepSeek; community slang calls the peak/off-peak windows "Liang Wenfeng / Liang Wengu time") use peak/off-peak pricing by Beijing time: the high-price windows cost significantly more, while off-peak windows are cheaper. The cost gate is an optional cost backstop: for gated sessions it detects whether the current window is expensive and defers starting or dispatching work until an off-peak window, so heavy work does not accidentally burn expensive quota.
+
+**Master switch and backstop nature**: `gate.enabled` is on by default. It is a cost backstop, not a hard stop — users who do not care about the extra cost can simply turn it off (every session passes directly); those who can accept a small extra cost for prompts in the high-price window can keep it on and schedule work freely in the high-price window, with gated sessions continuing automatically in the cheap window. The gate **never** forcibly stops running sessions, and there is currently **no automatic pause/resume** (`gate.autoPause.enabled` defaults to `false`).
+
+**Decision logic**:
+
+- Each turn injects one `[cost-gate]` decision line into gated sessions (current Beijing time, cheap/high price, whether gated, and the next dispatch gate); ungated or local sessions get no line. The cheap line says "梁文谷时间（低价）", the soft window says "派工闸门预警", and the hard window says "梁文峰时间（真实高价）".
+- **16-combination matrix** `gate.identityMatrix`: keys are `<role>.<level>.<origin>.<schedule>` — `main|sub` × `project|task` × `user|bridge` (creation origin `createdBy`) × `scheduled|unscheduled` (whether the model has a peak/off-peak schedule). By default every `*.scheduled` is `true` (gated, including `main.project.*.scheduled`) and every `*.unscheduled` is `false` (pass directly).
+- **`gate.modelGateRules` takes precedence over the matrix**: a matching rule decides by its `gated` flag; precedence is exact `provider+model` > `provider/*` > `*/model` > `*/*`. `gated=true` forces gating, `gated=false` never gates.
+- **Fail-open**: local providers (`local-*`) are never gated; unknown identity (unknown role/level) fails open; `gate.enabled=false` lets everything pass.
+- **Default windows** (`Asia/Shanghai`, Monday–Friday `peakDows=[1,2,3,4,5]`; other times and weekends are cheap):
+  - Soft windows (soft, dispatch warning — stop new dispatches only; running tasks may continue to the hard gate): `08:40–09:00`, `13:40–14:00`;
+  - Hard windows (hard, true high price): `09:00–12:00`, `14:00–18:00`.
+- **Holidays / announced low-price windows** (a match means cheap and overrides the peak schedule): `$DSH_HOME/cost-gate/low-price-windows.txt` (one line per window: `<start YYYY-MM-DD HH:MM> | <end YYYY-MM-DD HH:MM> | <note>`, Beijing time, end exclusive) unioned with the `dsh-cost-meter` holiday config (`$DSH_HOME/storages/cost-meter/ledger.json`). When an official price announcement appears, append a line to that file and re-check with `enter_cheap.sh --probe`.
+- **Built-in scheduled routes**: `gate.providerModelOverrides` defaults `deepseek-official/*`, `opencode-go/deepseek-v4.1-flash` and `magpie-wb-common/workbuddy/deepseek-v4.1-flash` to the `default` schedule. Unlisted provider/model pairs have no built-in schedule (`unscheduled`, not gated by default); if a rule or the matrix forces them through the gate, prices and next cheap boundary are computed from the `default` schedule.
+
+**How to use it**:
+
+- Read the injected `[cost-gate]` line each turn: if it says cheap or ungated, work normally; if it says expensive, do not start — suspend/wait for the cheap window, unless the user explicitly asks for immediate execution, safety/data integrity is urgent, or there is an external deadline (explain the reason).
+- Before starting work in a gated session, pass the front door (returns immediately in cheap windows; blocks until the next cheap boundary in expensive windows with zero API calls while waiting): `bash $DSH_HOME/cost-gate/bin/enter_cheap.sh --reason "<what this turn will do>"`; after delivering results or finishing a background task, pass the closing gate: `bash $DSH_HOME/cost-gate/bin/cost_gate.sh --reason "<task name>"`. You can also wrap a command with `gated_run.sh --reason "…" -- <command>` to gate it first.
+- **Recommended pairings**: use a `sentinel` watch (fires only when the task is done and the current window is cheap) to defer wake-ups to the cheap region; or pair with `dsh-longer-turn`: in a long turn during an expensive window, do not call `turn_resident_finish`; stop calling tools and let the cost-gate hold park the long turn until the cheap boundary (or call `turn_resident_wait` until the next cheap time), then continue in the same long turn. Background jobs and sentinel fires wake a new turn or the long turn; check the `[cost-gate]` line first when woken. In addition, when the host provides the `watchers` service, the plugin registers/reuses a time watch named `cost-gate-low-price` pointing at the next cheap boundary for sessions that are gated and in a non-cheap window (fail-soft when the service is missing).
+- **Diagnostics and status**: the injected line shares its source with `node $DSH_HOME/agent-identity/bin/agent-identity eval --explain` (which reports `gated`, `price`, `nextCheap`, `schedule`, `gateSource`, etc.); `agent-identity status --json` shows session identity and gate decision; `bash $DSH_HOME/cost-gate/bin/cost_gate.sh --print-status` prints the current state JSON read-only (`enter_cheap.sh --probe` exits with code 3 in an expensive window). The full operations manual is the installed `cost-gate` skill (`$DSH_HOME/skills/cost-gate/SKILL.md`).
+
+**Adding a custom provider/model**:
+
+- **Settings page**: open "Cost gate → Custom provider/model rules", click "Add provider/model rule", fill in `provider` and `model` (`*` wildcards allowed; e.g. model `*` means every model of that provider), toggle "Pass cost gate", and save (up to 100 rules; `provider`/`model` must be non-empty, trimmed exact matches, case-sensitive; empty rows show invalid and disable save).
+- **`policy.json` example** (`gate.modelGateRules` and `providerModelOverrides`):
+
+```json
+{
+  "gate": {
+    "modelGateRules": [
+      { "provider": "my-provider", "model": "deepseek-v4.1-flash", "gated": true },
+      { "provider": "my-provider", "model": "*", "gated": false }
+    ],
+    "providerModelOverrides": {
+      "my-provider/*": { "schedule": "default" }
+    }
+  }
+}
+```
+
+  In `modelGateRules`, `provider`/`model` are non-empty, trimmed exact matches and case-sensitive (`*` is a wildcard); `providerModelOverrides` keys are looked up in the order `<provider>/<model>`, `<provider>/*`, `*`; `schedule: "default"` references the default windows (you can also use `"none"` for no schedule, inline-override `softWindows`/`hardWindows`/`peakDows`/`timezone`, or reference a custom named schedule). Changes apply immediately after saving.
 
 ## At a Glance
 
@@ -54,7 +181,7 @@ We also really admire the workflow innovations from bot-plugin developers. For p
 - **Cross-session delivery, presentation and waiting (since v0.0.4; presentation configurable in v0.0.5)**: prefers Host-native delivery (`agents.get` / `sessionController.resolveAgent` with `agent.steer()` interrupt by default; falls back to `agent.followup` only when the Host agent lacks `steer`) and falls back to RPC `session/prompt mode:'steer'` when unavailable; all cross-session messages (Main→Sub, Main→Main, Sub→Main feedback) interrupt by default and never wait for the target turn to end. Since v0.0.5: Main→Sub arrives as a plain user bubble and **keeps the readable identity header by default** (`source={kind:'user',form:'user'}`; disable with `identity.messageHeaders.main`); Sub→Main keeps the readable header and defaults to source `dsh-bridge` (UI shows the request bubble "收到执行请求"); `identity.subFeedbackStyle='bubble'` switches Sub→Main to a plain user bubble (`{kind:'user',form:'user'}`), only for Main targets. The external CLI prefers `POST /agent-identity/bridge/send`; `reply`/`escalate` are idempotently deduplicated within 60 seconds by sender/target/action/text (`delivery-dedup.json`); `pending-bridge.json` tracks pending replies/verdicts (12h TTL, startup prune) and participates in long-turn holding through `turnResident.registerHoldProbe('dsh-bridge')` (`notifyHoldChanged` is optional); all tool results are lossless JSON (no `undefined`).
 - **Cost gate**: `policy.json` single source; installer generates `$DSH_HOME/cost-gate/{bin,lib}` scripts, manages the `AGENTS.md` cost-gate block, and installs the bundled `skills/cost-gate/SKILL.md` at `$DSH_HOME/skills/cost-gate/` (edit-protected: unedited copies sync on upgrade, user edits are preserved with a warning). Since v0.0.6 it adds a 16-key `gate.identityMatrix`, custom `gate.modelGateRules`, realtime model routing, `createdBy` (user/dsh-bridge), and an automatic low-price wake watch `cost-gate-low-price` when a gated session is blocked in a high-price window (see §4/§6).
 - **Default role prompts**: built-in Lead/Sub charters are **mode-neutral** and follow the interaction mode injected from plugin settings (`monitoring`/`bidirectional`): state acceptance criteria/evidence, hold/wait in the long turn until verification and reply to the Sub with a verdict (continue/wrap up), `[NEED_LEAD_DECISION]` only for major gates, and no duplicate bridge report when an AgentTeams result was already delivered via the team/handoff path; the Sub lands results/acceptance evidence in handoff, sends at most one consolidated `reply` (fallback or when explicitly asked), at most one final report per task, self-decides small gates with a recorded reason, and holds its long turn for the verdict. Interaction-mode and Sub autonomous-testing details are injected dynamically every assembly through `agent-identity:coordination` (per policy; see below).
-- **Strict delegation (optional)**: off by default; when on, blocks write/execute tools for effective Main inside configured workspace subtrees; protected tools never blocked.
+- **Strict delegation (optional)**: off by default; when on, blocks write/execute tools (default `write`/`edit`/`apply_patch`/`bash`/`run_code`) for effective Main inside configured workspace subtrees; with "Advisor-only Main (no read tools)" on (`delegation.advisorOnly`, off by default) it also blocks `read`/`grep`/`glob`; protected tools are never blocked.
 
 **Boundaries and scope**
 - Focused on identity visibility/overrides, Lead delegation discipline, cross-session message identity and cost-window governance; **does not claim** higher completion rate, quality or cost savings (no measurements).
@@ -103,7 +230,7 @@ bash ~/.dsh/cost-gate/bin/cost_gate.sh --reason "…"     # post-work gate (bloc
 | Automatic identity | ON | all sessions | Priority `globalOverride > manual > bridge > runtime > side/rewind inherit > normal session (Main) > unknown (managed)`; unknown gets no Lead grant, message identity becomes External |
 | Header switch | Auto | one session | Manual Main|Sub switch; Auto/Manual/Global badges; "restore auto"; switching a runtime-subagent session to Main shows a 5-second warning toast (`identity.toastWarnings=false` disables it) |
 | Lead identity & charter | ON | effective Main only | `identity.lead.enabled=false` disables identity; `identity.lead.charterEnabled=false` disables the default charter; default name `Lead` (`nameTemplate` configurable) |
-| Strict delegation | OFF | effective Main + `strictWorkspaces` subtree | Blocks `blockedTools` (default `write`/`edit`/`apply_patch`/`bash`/`run_code`); protected tools never blocked; Sub immune; hot reload |
+| Strict delegation | OFF | effective Main + `strictWorkspaces` subtree | Blocks `blockedTools` (default `write`/`edit`/`apply_patch`/`bash`/`run_code`); `delegation.advisorOnly` is off by default and additionally blocks `read`/`grep`/`glob` when on (requires strict + workspaces); protected tools never blocked (except the advisor-only read tools); Sub immune; hot reload |
 | Cost gate | ON | sessions passing the 16-key matrix / custom rules | `gate.identityMatrix` defaults to 16 keys: all `*.scheduled` true (including `main.project.*`) and all `*.unscheduled` false; `gate.modelGateRules` take precedence over the matrix when matched; legacy `gate.bypass` is kept only for compatibility and ignored; local `local-*` and unknown identities fail open; `gate.autoPause.enabled=false`; policy edits hot reload |
 | Role prompt files | Official templates | Main / Sub | Edit `$DSH_HOME/agent-identity/prompts/{lead,sub}.md`; read on every assembly, no restart |
 | Message presentation & collaboration mode | Headers ON (main/sub), request, monitoring, autonomous testing ON | all / Sub only | Settings page or policy: `identity.messageHeaders.{main,sub}`, `subFeedbackStyle=request|bubble` (editable only in `bidirectional`; frozen in `monitoring`), `interactionMode=monitoring|bidirectional`, `subagentAutonomousTesting=true|false`; hot reload; dynamic section `agent-identity:coordination` |
@@ -118,9 +245,9 @@ Full reference: **[docs/CONFIGURATION.md](https://github.com/Turroise/dsh-agent-
 - **Role prompts**: default `$DSH_HOME/agent-identity/prompts/{lead,sub}.md` (official templates under `prompts/official/`, downloadable); priority `policy.prompts.*` (external paths) > managed files > built-in default; both Lead and Sub defaults are non-empty and **mode-neutral** (Lead: dispatch evidence, long-turn hold/wait until verdict, major-gate semantics; Sub: handoff/acceptance evidence, at most one summary, small gates self-decided, major-gate `[NEED_LEAD_DECISION]`, wait-for-verdict semantics), with concrete interaction mode injected through `agent-identity:coordination`; read on every assembly; edited files are never overwritten on upgrade, unedited files sync with official, missing files are recreated; uninstall keeps them by default, only `--purge` deletes; never written to history/`AGENTS.md`.
 - **Message presentation & interaction mode (v0.0.5)**: `identity.messageHeaders` (`{main:true, sub:true}`; readable identity headers kept by default, `false` strips them), `identity.subFeedbackStyle` (`request` = default "收到执行请求" / `bubble` = plain user bubble, Sub→Main only), `identity.interactionMode` (`monitoring` = default sentinel/watch on handoff or `[NEED_LEAD_DECISION]`, or `bidirectional` = Lead↔Sub direct messages; mutually exclusive, equal priority), `identity.subagentAutonomousTesting` (`true` default: a Sub acts as secondary coordinator and uses agent-teams/subagent to spin up a sub-team for functional regression, A/B comparison, boundary/exception, performance/consistency verification; the sub-team returns concise summaries and the Sub verifies and decides independently; `false`: no sub-team, decide directly or escalate only major gates; Main gets no testing details). Every Sub test/decision must be designed from scientific facts and the project hypothesis and concluded from scientific facts, statistics and the hypothesis level. Both modes keep small-gate self-decision, major-gate `[NEED_LEAD_DECISION]`, at most one final report and no double-send. The dynamic section `agent-identity:coordination` is rendered from current policy on every assembly (no history/`AGENTS.md` writes) and applies on the next assembly after a switch.
 - **Subagent and wrap-up settings (v0.0.7)**: `policy.subagents` four keys all default `true` (`disableAutoProgressCheck`/`disableWaitAgent`/`finishReview`/`wrapUpSubagents`); Main only (`wait_agent` hiding/denial and wrap-up apply to Main; Sub unaffected and never gets review/wrap-up); `finishReview` makes the first `turn_resident_finish` return a Review Packet and pass on a second call with no intervening tool call; `wrapUpSubagents` covers native descendants and Subs linked via `links.json` (a registry-only `createdBy=dsh-bridge` Sub without links is excluded to prevent cross-task stops), interrupts/force-stops after a 60-second grace, fail-open. Settings are split into 5 first-level pages: `agent-identity` Identity & prompts, `agent-identity-subagents` Subagents & interaction, `agent-identity-wrapup` Long-turn wrap-up, `agent-identity-gate` Cost gate, `agent-identity-maintenance` Registry & maintenance (`identity.registryRetentionDays`, default 30); each page has one save entry and submits the full contract. `interactionMode` sits above `subFeedbackStyle`; under `monitoring` feedback presentation is frozen (disabled with a reason and omitted from the save patch), editable only in `bidirectional`. Cost-gate copy consistently says "with schedule (scheduled) / no schedule (unscheduled)": on = models of that price-window type pass the gate for that combination, off = pass directly.
-- **Strict delegation**: off by default; `policy.delegation={strict,strictWorkspaces,blockedTools}`; default blocked `write/edit/apply_patch/bash/run_code`; delegation/communication/read/identity/team/task-board/schedule tools are protected and never blocked; effective Main only, Sub immune, realpath subtree matching, hot reload; **Main cannot run bash under strict** (read-only commands cannot be determined statically). Settings fields: `identity.lead.charterEnabled`, `identity.toastWarnings`, `gate.enabled`, `delegation.strict`, `delegation.strictWorkspaces`; research: [STRICT_DELEGATION_RESEARCH](https://github.com/Turroise/dsh-agent-factory/blob/main/docs/STRICT_DELEGATION_RESEARCH.md).
+- **Strict delegation**: off by default; `policy.delegation={strict,strictWorkspaces,blockedTools,advisorOnly}`; default blocked `write/edit/apply_patch/bash/run_code`; `advisorOnly` (off by default, requires strict + workspaces) additionally blocks `read/grep/glob` so Main acts only as advisor; delegation/communication/identity/team/task-board/schedule tools are protected and never blocked (except the advisor-only read tools); effective Main only, Sub immune, realpath subtree matching, hot reload; **Main cannot run bash under strict** (read-only commands cannot be determined statically). Settings fields: `identity.lead.charterEnabled`, `identity.toastWarnings`, `gate.enabled`, `delegation.strict`, `delegation.strictWorkspaces`, `delegation.advisorOnly`; research: [STRICT_DELEGATION_RESEARCH](https://github.com/Turroise/dsh-agent-factory/blob/main/docs/STRICT_DELEGATION_RESEARCH.md).
 - **Cost gate**: single source `$DSH_HOME/agent-identity/policy.json` (compat symlink `$DSH_HOME/cost-gate/policy.json`); **v0.0.6 default 16-key matrix** `<role>.<level>.<origin>.<schedule>`: `role=main|sub`, `level=project|task`, `origin=user|bridge` (createdBy), `schedule=scheduled|unscheduled`; all `*.scheduled` default `true` (including `main.project.user.scheduled` / `main.project.bridge.scheduled`), all `*.unscheduled` default `false`; `gate.modelGateRules` take precedence over the matrix when matched; legacy `gate.bypass` is readable/writable but ignored for gating; soft windows 08:40–09:00/13:40–14:00, hard windows 09:00–12:00/14:00–18:00 (Mon–Fri, Beijing time), weekends and announced/holiday windows (`low-price-windows.txt` + cost-meter) are cheap; soft windows price at soft and hard windows at hard (a route without a schedule that is forced through gating by a rule/matrix is priced by the `default` schedule); per-turn `[cost-gate]` line (a gated non-cheap turn also registers the automatic low-price wake watch); `AGENTS.md` gets the cost-gate block (strippable by metered-strip) and a rules block that is not stripped; procedures live in the installed `cost-gate` skill; default `gate.autoPause.enabled=false`; scripts in `$DSH_HOME/cost-gate/bin/{enter_cheap.sh,cost_gate.sh,gated_run.sh,cost_gate_status.sh}`.
-- **External harness & engineering advice**: the `dsh_bridge` tool is available in DSH sessions; the CLI is installed at **`$DSH_HOME/agent-identity/bin/dsh-bridge`** (usually `~/.dsh/agent-identity/bin/dsh-bridge`; same directory holds `dsh-brief`/`agent-identity`). Give that absolute path to a model in another harness (`list --json`, `send <sid> "…"`, `reply "…"`, `escalate "…"`, `create --cwd <dir>` defaults to Sub, `wait`, `brief`; `reply`/`escalate` need `--from-session` or `DSH_SESSION_ID` to auto-resolve the target); stop using it after uninstall; reinstalling restores it. Prefer `.git` for project/task management and keep workspace paths mapped 1:1 to real directories.
+- **External harness & engineering advice**: the `dsh_bridge` tool is available in DSH sessions; the CLI is installed at **`$DSH_HOME/agent-identity/bin/dsh-bridge`** (usually `~/.dsh/agent-identity/bin/dsh-bridge`; same directory holds `dsh-brief`/`agent-identity`). Give that absolute path to a model in another harness (`list --json`, `send <sid> "…"`, `reply "…"`, `escalate "…"`, `create --cwd <dir>` defaults to Sub, `wait`, `brief`; `reply`/`escalate` accept an explicit `--session <sid>` target; when omitted, the target is auto-resolved from `--from-session` / `DSH_SESSION_ID`); stop using it after uninstall; reinstalling restores it. Prefer `.git` for project/task management and keep workspace paths mapped 1:1 to real directories.
 
 ### 5. v0.0.5 message presentation, interaction mode and rollback
 

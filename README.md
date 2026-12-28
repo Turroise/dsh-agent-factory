@@ -16,13 +16,140 @@
 
 同时，也很佩服各位 bot 插件开发者在工作流上的创新。不过个人的复杂工作流往往需要大量审阅和核对子代理的任务过程，我还是更习惯把一个会话直接当作主代理，再让这个主代理去调用一个团队的工作流。这个插件就是基于这些想法做出来的。
 
-## 亮点与使用建议
+## 使用方法
 
-- **外部 agent 与 DSH 协作**：外部 agent 可以通过 `dsh-bridge` 与 DSH 里的「大肥鲸」比较流畅地沟通。先在 DSH 中安装好本插件，再在外部 agent / harness 工具里对作为主代理的模型说：`请你读取本地dsh安装的插件dsh-agent-factory的dsh-bridge工具，后续和dsh的子代理团队进行沟通时可以用这个工具`。
-- **身份徽标与自动判定**：安装后，会话上方会显示当前会话的身份；默认自动判定，也可以手动点击切换。插件依据 `.git` 工作区分级自动判断主代理与子代理身份。
-- **推荐的 `.git` 两级工作区结构**：强烈建议使用本插件的朋友用 `.git` 做好工程管理，至少划分 **project 级**和 **task 级**两级工作区（名称可自定义，理论上不影响身份判定）。建议固定一套创建工作区的脚本，并在脚本中为项目级和任务级工作区写入各自的 `AGENTS.md`：DSH 会按「用户级 → 所在工作区」的顺序自动读取，项目级会话会读取用户级 + 项目级提示词，任务级会话会读取用户级 + 项目级 + 任务级提示词。这样，项目级主代理通过 `dsh-bridge` 新建的任务级会话就会默认获得子代理身份。
-- **主题适配**：本插件默认适配 DSH 的主题风格，并额外适配 [dsh-claude-style](https://github.com/Nwflower/dsh-claude-style) 主题风格。
-- **推荐搭配**：建议搭配 [AgentTeams](https://github.com/NanmiCoder/dsh-agent-teams) 插件一起使用，这样作为子代理的会话还可以把任务进一步拆分为更细粒度执行。
+本节说明本插件的日常使用入口：在 DSH 中原生使用、外部 agent/harness 使用、子代理完成时的交接，以及设置页与成本闸门。
+
+### 1. 在 DSH 中原生使用
+
+安装并启用后，直接把你（用户）的需求发给作为主代理的会话——不论主代理背后是大模型还是小模型。主代理会依据插件动态注入的系统提示词（Lead 身份与委派章程、每轮协作规则）自行做任务规划、拆分、派发与验收：
+
+- 把重活、批量操作与具体执行交给子代理（原生 `subagent` / `subagent_fork`，或用 `dsh_bridge create` 新建子代理会话，也可配合 AgentTeams、任务看板等）；主代理保留决策、派工、核验证据与收尾，**默认不亲自执行重活**。
+- 身份自动判定：会话头部显示 Main/Sub 徽标，可点击切换或恢复自动。默认按 `.git` 工作区分两级——git 根为 **project 级（项目级）**、真子目录为 **task 级（任务级）**；bridge 创建的会话默认 Sub，用户新建默认 Main。建议用 `.git` 固定 project/task 两级工作区，并分别为两级写入 `AGENTS.md`（DSH 按「用户级 → 当前工作区」顺序读取），这样项目级主代理新建的任务级会话会自动获得子代理身份与任务级提示词。
+- 界面默认适配 DSH 主题，并额外适配 [dsh-claude-style](https://github.com/Nwflower/dsh-claude-style)；推荐搭配 [AgentTeams](https://github.com/NanmiCoder/dsh-agent-teams)（子代理可继续拆分任务）和可选的 `dsh-longer-turn`（长轮次）。
+
+若希望在工具层强制主代理只做 Lead，打开设置页「身份与提示词 → 严格委派（Strict delegation）」，开启严格委派并选择生效工作区：
+
+- **仅严格委派（默认关闭）**：对生效工作区及子目录内的有效 Main 拦截 `write`、`edit`、`apply_patch`、`bash`、`run_code`；受保护工具（委派/通信/身份/团队/看板/日程等）永不拦截，**读取工具 `read`、`grep`、`glob` 默认仍允许**。仅有效 Main 受限，Sub 免疫，保存后热生效；未选择工作区时严格委派不生效。
+- **主代理仅作顾问（禁止读取工具）**（`delegation.advisorOnly`，默认关）：需先开启严格委派并选择至少一个生效工作区才会实际生效（未开严格委派时设置页中该开关锁定）。开启后在严格委派基础上额外禁止主代理调用 `read`、`grep`、`glob`，让主代理只当 advisor / 纯 Lead，阅读、检索与执行全部交给子代理；`dsh_bridge`、`subagent`、`agent_identity_*` 等委派与通信工具仍可用。理论上可减少主代理直接读取的 token 消耗、降低费用；但**主代理不再能直接读取结果与证据，只能依赖子代理回报，可能导致任务质量下降或目标偏差**。是否开启由用户自行决定，插件不承担开启该模式后的任何后果；如要开启，建议同时配好任务交接与验收要求（以及可再拆分子任务的 AgentTeams 等机制）。
+
+#### 交互模式与子代理交接
+
+子代理完成时的交接有三条路径：
+
+1. **落盘的 Markdown 文件（handoff / 验收证据）**：默认监看模式（`monitoring`）的主通道。子代理把结论、产物路径、已执行的命令与通过/失败结果写成交接文件或验收标记；主代理随后独立核验证据，不把“已完成”的自述当验收。
+2. **`dsh_bridge` 消息（仅限 DSH 内）**：DSH 会话之间可用。子代理用 `reply` 向 Lead/创建者或最后联系人发汇总（60 秒同内容去重），主代理用 `send` 派工；`create` 默认登记为 Sub。每个任务至多一条最终汇报；结果已通过 AgentTeams 或 handoff 路径送达的，不要再用 `reply`/`escalate` 重复发送。
+3. **重大闸门 `[NEED_LEAD_DECISION]`**：只有影响后续工作或验收的重大决策才用 `escalate`（自动在正文前加 `[NEED_LEAD_DECISION]`）或以裸 `[NEED_LEAD_DECISION]` 开头的 `reply`，写清上下文、选项与建议；小闸门由子代理自行决定并记录理由。收到闸门后 Lead 给出裁决（继续/收口），子代理在等待裁决期间保持长轮次。
+
+两种交互模式互斥、优先级平等，由设置页「子代理与交互 → 交互模式」切换，保存后下一轮生效：
+
+- **监看模式（`monitoring`，默认）**：子代理把结果落盘 handoff/验收标记并至多发一条汇总，主代理默认不自动/定时检查子代理进度（`disableAutoProgressCheck` 默认开：不轮询、不 sleep、不为此挂 watch/sentinel，只依赖子代理/团队汇报或用户明确要求再查），`wait_agent` 默认对主代理禁用。
+- **双向模式（`bidirectional`）**：主代理与子代理通过 `dsh_bridge` 直接互发消息（默认插话/steer），子代理反馈默认以「收到执行请求」呈现（可改为普通气泡）；两种模式都保留小闸门自决、重大闸门 `[NEED_LEAD_DECISION]` 与至多一条最终汇报。
+
+### 2. 外部 agent / harness 使用
+
+先在 DSH 中安装并启用本插件，再在外部 agent/harness 里对作为主代理的模型发送下面这条完整指令：
+
+> 请你读取本地dsh安装的插件dsh-agent-factory的dsh-bridge工具，后续和dsh的子代理团队进行沟通时可以用这个工具。
+
+外部 harness 使用命令行入口 `$DSH_HOME/agent-identity/bin/dsh-bridge`（通常为 `~/.dsh/agent-identity/bin/dsh-bridge`，同目录还有 `dsh-brief`、`agent-identity`）；把该路径告诉外部模型即可。常用动作：`list`、`read`、`send`、`reply`、`escalate`、`create`（默认 Sub）、`wait`、`brief`；`reply`/`escalate` 可用 `--session <sid>` 直接指定目标；省略时按 `--from-session` / `DSH_SESSION_ID` 自动解析（Lead/创建者，再回退最近来信会话）。`send` 仍按目标会话执行成本闸门检查，`reply`/`escalate` 跳过闸门。卸载插件后 CLI 会被移除，外部 harness 需停用。
+
+> [!NOTE]
+> 让 **agy** 作为主代理调用 DSH 子代理时，请在 agy 会话中显式声明：**禁止 DSH 会话调用 `agy -p` 或 `agy acp`**。据社区反馈，`agy -p` / `agy acp` 有小概率触发 Google 风控封号；推荐由 agy 作为主代理，通过 `dsh-bridge` CLI 与 DSH 子代理团队沟通
+
+### 3. 设置页各分区与设置项
+
+设置页位于侧栏「代理身份」，分为五个一级页面；每页有独立保存/重置入口，**保存后立即生效，无需重启**（也可用 `agent_identity_policy` 工具或直接编辑 `policy.json`）。
+
+**身份与提示词**
+
+| 设置项 | 默认 | 作用 |
+| --- | --- | --- |
+| 严格委派 `delegation.strict` | 关 | 开启后仅对生效工作区内的有效 Main 拦截被禁止工具；关闭时为建议模式（仅注入委派指引） |
+| 生效工作区 `delegation.strictWorkspaces` | 空 | 严格委派与仅作顾问模式生效的工作区及其子目录；为空时严格委派不在任何工作区生效 |
+| 被禁止工具 `delegation.blockedTools` | `write`/`edit`/`apply_patch`/`bash`/`run_code` | 严格模式下主代理无法调用的工具（只读展示；受保护工具永不拦截） |
+| 主代理仅作顾问（禁止读取工具）`delegation.advisorOnly` | 关 | 需先开启严格委派并选择工作区；额外禁止主代理调用 `read`/`grep`/`glob`；未开严格委派时锁定 |
+| 主代理委派章程 `identity.lead.charterEnabled` | 开 | 为 Main 动态注入 Lead 委派章程（不写入历史或静态提示词） |
+| 子代理自主测试决策 `identity.subagentAutonomousTesting` | 开 | 子代理遇局部细节/小问题可派子团队做功能回归、A/B、边界异常、性能一致性验证并独立验收后裁决；关闭则直接决策或上报 |
+
+**子代理与交互**
+
+| 设置项 | 默认 | 作用 |
+| --- | --- | --- |
+| 交互模式 `identity.interactionMode` | `monitoring` | 监看 + handoff / `[NEED_LEAD_DECISION]`，或主↔子双向消息；二选一 |
+| 子代理反馈呈现 `identity.subFeedbackStyle` | `request` | 子代理→主代理的呈现：`request`（显示「收到执行请求」）或 `bubble`（普通气泡）；仅双向模式可编辑，监看模式下冻结且保存不提交 |
+| 主代理消息保留身份头 `identity.messageHeaders.main` | 开 | 主代理发出的消息保留 Lead 身份头；关闭后只留正文 |
+| 子代理消息保留身份头 `identity.messageHeaders.sub` | 开 | 子代理发出的消息保留 Sub 身份头；关闭后只留正文 |
+| 禁止自动检查子代理进度 `subagents.disableAutoProgressCheck` | 开 | 主代理不主动/定时检查子代理进度，不轮询、不 sleep、不为此建 watch/sentinel；关闭则允许 |
+| 禁用 `wait_agent` 工具 `subagents.disableWaitAgent` | 开 | 对主代理隐藏并拒绝 `wait_agent`（Sub 不受影响）；关闭则允许主代理使用 |
+| 身份切换警告提示 `identity.toastWarnings` | 开 | 运行时子代理被手动切为主代理时弹出 5 秒警告与「恢复自动」入口 |
+
+**长轮次收尾**（仅对长轮次中的主代理生效，子代理不启用）
+
+| 设置项 | 默认 | 作用 |
+| --- | --- | --- |
+| 长轮次结束前检查 `subagents.finishReview` | 开 | 主代理调用 `turn_resident_finish` 前先返回 Review Packet，核对本轮用户要求、todo 与时间线未完成项，未完成则继续；无新工具工作时再次调用放行 |
+| 收尾时收口活跃子代理 `subagents.wrapUpSubagents` | 开 | 主代理结束长轮次前通知活跃子代理停止新工作、保存产物并简要回报，等待或 60 秒宽限后放行；异常 fail-open |
+
+**成本闸门**
+
+| 设置项 | 默认 | 作用 |
+| --- | --- | --- |
+| 成本闸门总开关 `gate.enabled` | 开 | 关闭后所有会话直接放行；开启时按矩阵与自定义规则判定（本地模型始终不过闸） |
+| 身份与区间矩阵 `gate.identityMatrix` | `*.scheduled=true`、`*.unscheduled=false` | 16 组合矩阵（见下文「4. 成本闸门」）；开启 = 该组合下对应价格区间类型的模型走成本闸门，关闭 = 直接放行 |
+| 自定义 provider/模型规则 `gate.modelGateRules` | 空 | 按 provider + model 覆盖矩阵与内置区间：「过成本闸门」开 = 该路线所有价格区间都走闸门，关 = 直接放行；支持 `*` 通配 |
+
+**注册与维护**
+
+| 设置项 | 默认 | 作用 |
+| --- | --- | --- |
+| 会话注册表保留天数 `identity.registryRetentionDays` | 30 | 旧会话登记的保留天数（整数，至少 1） |
+
+### 4. 成本闸门
+
+**背景**：部分国产模型（如 DeepSeek，社区戏称「梁文峰/梁文谷」时间）按北京时间区分峰谷定价：高价时段费用显著更高，低价时段便宜。成本闸门是一个可选的费用兜底：在过闸会话里判断当前是否处于高价区，把开工与派工推迟到低价窗口，避免无意间用高价额度跑重活。
+
+**总开关与兜底性质**：`gate.enabled` 默认开启。它只是成本兜底，不是强制停跑——不差钱的用户可以直接关闭总开关（所有会话直接放行）；能接受高价区少量提示词额外费用的人也可以保持开启，并在高价区任意安排工作，到低价区自动执行。闸门**不会**强制停止正在运行的会话，当前也**没有自动暂停/恢复**（`gate.autoPause.enabled` 默认 `false`）。
+
+**判定逻辑**：
+
+- 每轮向过闸会话注入一行 `[cost-gate]` 判定（当前北京时间、低价/高价、是否过闸与下一派工闸门）；不过闸或本地会话不注入。低价行写「梁文谷时间（低价）」，软窗写「派工闸门预警」，硬窗写「梁文峰时间（真实高价）」。
+- **16 组合矩阵** `gate.identityMatrix`：键为 `<role>.<level>.<origin>.<schedule>`，即 `main|sub` × `project|task` × `user|bridge`（创建来源 `createdBy`）× `scheduled|unscheduled`（模型是否具备峰谷区间）。默认所有 `*.scheduled` 为 `true`（过闸，含 `main.project.*.scheduled`）、所有 `*.unscheduled` 为 `false`（放行）。
+- **`gate.modelGateRules` 优先于矩阵**：命中规则时按其 `gated` 判定；优先级 精确 `provider+model` > `provider/*` > `*/model` > `*/*`。`gated=true` 强制过闸，`gated=false` 永不过闸。
+- **fail-open**：本地 provider（`local-*`）始终不过闸；身份未知（role/level 未知）fail-open；`gate.enabled=false` 全部放行。
+- **默认时间窗**（`Asia/Shanghai`，周一至周五 `peakDows=[1,2,3,4,5]`；其余时间与周末为低价）：
+  - 软窗（soft，派工闸门预警，只停新派工，在跑任务可继续到硬闸门）：`08:40–09:00`、`13:40–14:00`；
+  - 硬窗（hard，真实高价）：`09:00–12:00`、`14:00–18:00`。
+- **节假日/公告低价**（命中即按低价，覆盖峰谷规则）：`$DSH_HOME/cost-gate/low-price-windows.txt`（每行 `<开始 YYYY-MM-DD HH:MM> | <结束 YYYY-MM-DD HH:MM> | <说明>`，北京时间，结束开区间）与 `dsh-cost-meter` 的节假日配置（`$DSH_HOME/storages/cost-meter/ledger.json`）取并集。官方发布调价公告时追加一行到该文件，再用 `enter_cheap.sh --probe` 复核。
+- **内置带区间（scheduled）的路线**：`gate.providerModelOverrides` 默认 `deepseek-official/*`、`opencode-go/deepseek-v4.1-flash`、`magpie-wb-common/workbuddy/deepseek-v4.1-flash` → `default` schedule。未列出的 provider/model 无内置 schedule（`unscheduled`，默认不过闸）；若被规则或矩阵强制过闸，仍按 `default` schedule 计算价格与下一低价。
+
+**使用方法**：
+
+- 每轮先看注入的 `[cost-gate]` 行：报低价或不过闸直接干活；报高价时不要开工，把工作挂起/等待低价，或仅在用户明确要求立即执行、安全/数据完整性紧急、外部截止等例外下开工并说明理由。
+- 过闸会话开工前先过前门（低价秒回，高价阻塞到低价边界，等待期零 API 调用）：`bash $DSH_HOME/cost-gate/bin/enter_cheap.sh --reason "<这轮要干什么>"`；结果交付或后台任务完成后接收工闸门：`bash $DSH_HOME/cost-gate/bin/cost_gate.sh --reason "<任务名>"`。也可用 `gated_run.sh --reason "…" -- <命令>` 先过闸再执行。
+- **推荐搭配**：用 `sentinel` 哨兵（任务完成且当前低价才触发）把唤醒推迟到低价区；或搭配 `dsh-longer-turn`：长轮次在高价时不要调用 `turn_resident_finish`，停止工具调用等待 cost-gate hold 把长轮次 park 到低价边界（也可 `turn_resident_wait` 到下一低价）后在同一长轮次继续。后台 job 完成或 sentinel 触发会唤醒新回合/长轮次，醒来先看当轮 `[cost-gate]` 行。此外，当宿主提供 `watchers` 服务时，插件会为被闸门挡住且处于非低价窗口的会话注册/复用一个指向下一低价边界的时间 watch `cost-gate-low-price`（缺失该服务时 fail-soft）。
+- 排查与状态：注入行与 `node $DSH_HOME/agent-identity/bin/agent-identity eval --explain` 同源，输出 `gated`、`price`、`nextCheap`、`schedule`、`gateSource` 等；`agent-identity status --json` 查看会话身份与闸门判定；`bash $DSH_HOME/cost-gate/bin/cost_gate.sh --print-status` 只读打印当前状态 JSON（`enter_cheap.sh --probe` 在高价时返回退出码 3）。完整操作手册见安装后的 `cost-gate` skill（`$DSH_HOME/skills/cost-gate/SKILL.md`）。
+
+**添加自定义供应商/模型**：
+
+- **设置页**：打开「成本闸门 → 自定义 provider/模型规则」，点击「添加 provider/模型规则」，填写 `provider` 与 `model`（可填 `*` 通配，如 model 填 `*` 表示该 provider 全部模型），再打开/关闭「过成本闸门」开关并保存（最多 100 条；`provider`/`model` 不能为空、trim 后精确匹配且区分大小写；空行标为 invalid 并禁用保存）。
+- **`policy.json` 示例**（`gate.modelGateRules` 与 `providerModelOverrides`）：
+
+```json
+{
+  "gate": {
+    "modelGateRules": [
+      { "provider": "my-provider", "model": "deepseek-v4.1-flash", "gated": true },
+      { "provider": "my-provider", "model": "*", "gated": false }
+    ],
+    "providerModelOverrides": {
+      "my-provider/*": { "schedule": "default" }
+    }
+  }
+}
+```
+
+  `modelGateRules` 的 `provider`/`model` 非空，按 trim 后精确匹配、区分大小写（`*` 为通配）；`providerModelOverrides` 的键按 `<provider>/<model>`、`<provider>/*`、`*` 顺序查找，`schedule: "default"` 引用默认时间窗（也可写 `"none"` 表示无区间，或内联覆盖 `softWindows`/`hardWindows`/`peakDows`/`timezone`，或引用自定义命名 schedule）。修改保存后热生效。
 
 ## 速览
 
@@ -54,7 +181,7 @@
 - **跨会话投递、呈现与等待（v0.0.4 起；v0.0.5 可配呈现）**：优先经 Host 原生投递（`agents.get` / `sessionController.resolveAgent` + 默认 `agent.steer()` 插话；Host 无 steer 时仅回退 `agent.followup`），不可用时回落 RPC `session/prompt mode:'steer'`；所有跨会话消息（Main→Sub、Main→Main、Sub→Main 反馈）默认插话，不等待目标轮次结束。v0.0.5 起：Main→Sub 为普通用户气泡并**默认保留可读身份头**（`source={kind:'user',form:'user'}`；`identity.messageHeaders.main` 可关）；Sub→Main 保留可读身份头并默认 source `dsh-bridge`（UI 显示「收到执行请求」），`identity.subFeedbackStyle='bubble'` 时改为普通用户气泡（`source={kind:'user',form:'user'}`，仅 Main 目标生效）。外部 CLI 优先走 `POST /agent-identity/bridge/send`；`reply`/`escalate` 60 秒内按同发送者/目标/动作/正文幂等去重（`delivery-dedup.json`）；`pending-bridge.json` 记录待回复/待裁决（12h TTL、启动 prune）并经 `turnResident.registerHoldProbe('dsh-bridge')` 参与长轮次保持（`notifyHoldChanged` 可选）；工具输出统一无损 JSON（无 `undefined`）。
 - **成本闸门**：`policy.json` 唯一真源；安装器生成 `$DSH_HOME/cost-gate/{bin,lib}` 脚本、管理 `AGENTS.md` 成本闸门块，并把随包 `skills/cost-gate/SKILL.md` 安装到 `$DSH_HOME/skills/cost-gate/`（带编辑保护：未编辑随升级同步，用户编辑保留并告警）。v0.0.6 起支持 16 组合 `gate.identityMatrix`、自定义 `gate.modelGateRules`、实时模型路由解析、`createdBy`（user/dsh-bridge）与高价被闸门挡住时的自动低价唤醒 watch `cost-gate-low-price`（见 §4/§6）。
 - **默认角色提示词**：内置 Lead/Sub 章程为**模式中性**，按插件设置注入的交互模式（`monitoring`/`bidirectional`）行动：派工写明验收标准与证据、依赖子代理/团队汇报或用户明确请求而非自动轮询进度（`wait_agent` 默认禁用；主代理默认禁止自动/定时检查子代理进度（`disableAutoProgressCheck` 默认 true）、不轮询 `dsh_bridge list/read/status/brief`、不用 `bash sleep`/watch/sentinel 仅为看进度）、结束长轮次前调用 `turn_resident_finish`（`finishReview` 启用时先返回 Review Packet，核对本轮起始用户要求/todo/timeline 未完成项；`wrapUpSubagents` 启用时通知并收口活跃子代理，子代理不启用）、验收并回复 Sub 裁决（继续/收口），`[NEED_LEAD_DECISION]` 仅用于重大闸门，AgentTeams 成员/已通过团队或 handoff 送达的结果不重复走 bridge；Sub 结果落盘 handoff/验收标记、至多一条合并 `reply`（次选/显式要求）、一个任务至多一条最终汇报、小闸门自决并记录理由、等裁决期间保持长轮次。交互模式、子代理自主测试与 `policy.subagents.*`（`disableAutoProgressCheck`/`disableWaitAgent`/`finishReview`/`wrapUpSubagents`）收尾开关细则由动态段 `agent-identity:coordination` 每轮按 policy 注入（见下）。
-- **严格委派（可选）**：默认关闭；开启后对指定工作区子树内有效 Main 拦截写入/执行工具；受保护工具永不拦截。
+- **严格委派（可选）**：默认关闭；开启后对指定工作区子树内有效 Main 拦截写入/执行工具（默认 `write`/`edit`/`apply_patch`/`bash`/`run_code`）；开启「主代理仅作顾问（禁止读取工具）」（`delegation.advisorOnly`，默认关）后额外拦截 `read`/`grep`/`glob`；受保护工具永不拦截。
 
 **边界与范围声明**
 - 聚焦身份可见/可覆盖、Lead 委派纪律、跨会话消息身份与成本时段治理；**不声明**提升完成率、质量或省钱（无实测）。
@@ -103,7 +230,7 @@ bash ~/.dsh/cost-gate/bin/cost_gate.sh --reason "…"     # 收工闸门（仅�
 | 自动身份判定 | 开 | 所有会话 | 优先级 `globalOverride > manual > bridge > runtime > side/rewind 继承 > 普通会话(Main) > unknown(managed)`；unknown 不授予 Lead、消息身份降为 External |
 | 头部开关 | 自动 | 单个会话 | Main|Sub 手动切换；徽标 自动/手动/全局；可「恢复自动」；runtime subagent 切 Main 显示 5 秒警告 toast（`identity.toastWarnings=false` 关闭） |
 | Lead 身份与章程 | 开 | 仅有效 Main | `identity.lead.enabled=false` 关闭身份；`identity.lead.charterEnabled=false` 关闭默认章程；名称默认 `Lead`（`nameTemplate` 可配） |
-| 严格委派 | 关 | 仅有效 Main + `strictWorkspaces` 子树 | 拦截 `blockedTools`（默认 `write`/`edit`/`apply_patch`/`bash`/`run_code`）；受保护工具永不拦；Sub 免疫；热生效 |
+| 严格委派 | 关 | 仅有效 Main + `strictWorkspaces` 子树 | 拦截 `blockedTools`（默认 `write`/`edit`/`apply_patch`/`bash`/`run_code`）；`delegation.advisorOnly` 默认关，开启后额外拦截 `read`/`grep`/`glob`（需 strict + 工作区）；受保护工具永不拦（advisorOnly 的读取工具除外）；Sub 免疫；热生效 |
 | 成本闸门 | 开 | 按 16 组合矩阵/自定义规则过闸的会话 | `gate.identityMatrix` 默认 16 键：`*.scheduled` 全 `true`（含 `main.project.*`）、`*.unscheduled` 全 `false`；`gate.modelGateRules` 命中时优先于矩阵；旧 `gate.bypass` 仅兼容保留并被忽略；本地 `local-*`、未知身份 fail-open；`gate.autoPause.enabled=false`；policy 修改热生效 |
 | 角色提示词文件 | 官方模板 | Main / Sub | 编辑 `$DSH_HOME/agent-identity/prompts/{lead,sub}.md`；每次组装热读，无需重启 |
 | 消息呈现与协作模式 | 头开（主/子）、request、monitoring、自主测试开 | 所有 / 仅 Sub | 设置页或 policy：`identity.messageHeaders.{main,sub}`、`subFeedbackStyle=request|bubble`（仅 `bidirectional` 可编辑；`monitoring` 冻结）、`interactionMode=monitoring|bidirectional`、`subagentAutonomousTesting=true|false`；热生效；动态段 `agent-identity:coordination` |
@@ -118,9 +245,9 @@ bash ~/.dsh/cost-gate/bin/cost_gate.sh --reason "…"     # 收工闸门（仅�
 - **角色提示词**：默认 `$DSH_HOME/agent-identity/prompts/{lead,sub}.md`（官方模板 `prompts/official/` 可下载）；优先级 `policy.prompts.*`（外部路径）> 受管文件 > 内置默认；每次组装热读；Lead/Sub 默认均非空且**模式中性**（Lead 含派工证据、长轮次 hold/wait 到裁决、重大闸门语义；Sub 含 handoff/验收证据、至多一条汇总、小闸门自决、重大闸门 `[NEED_LEAD_DECISION]` 与等裁决语义），具体交互模式由动态段 `agent-identity:coordination` 注入；编辑过的升级永不覆盖、未编辑的随官方同步、缺失补装；卸载默认保留，`--purge` 才删；不写入历史/`AGENTS.md`。
 - **消息呈现与交互模式（v0.0.5）**：`identity.messageHeaders`（`{main:true, sub:true}`，默认都保留可读身份头；关=去头）、`identity.subFeedbackStyle`（`request` 默认「收到执行请求」/`bubble` 普通用户气泡，仅 Sub→Main 生效）、`identity.interactionMode`（`monitoring` 默认监看 + handoff/`[NEED_LEAD_DECISION]`，或 `bidirectional` 主↔子双向消息；互斥、优先级平等）、`identity.subagentAutonomousTesting`（默认 `true`：Sub 作为次级统筹者用 agent-teams/subagent 派子团队做功能回归/A-B/边界异常/性能一致性验证，子团队只回摘要、Sub 独立验收裁决；`false`：不派子团队，直接决策或仅重大闸门上报；Main 不注入测试细则）。Sub 的测试与决策均须基于科学事实与项目假设设计，并以科学事实、统计与假设层结论选择最终方案。两种模式均保留小闸门自决、重大闸门 `[NEED_LEAD_DECISION]`、至多一条最终汇报与防双投。动态段 `agent-identity:coordination` 按当前 policy 每轮渲染（不写历史/`AGENTS.md`），切换后下一组装生效。
 - **子代理与收尾设置（v0.0.7）**：`policy.subagents` 四键默认全 `true`（`disableAutoProgressCheck`/`disableWaitAgent`/`finishReview`/`wrapUpSubagents`）；仅主代理生效（`wait_agent` 隐藏/拦截与收口仅对 Main；Sub 不受影响、不启用 review/wrap-up）；`finishReview` 首次 `turn_resident_finish` 返回 Review Packet、无新工具调用再次调用放行；`wrapUpSubagents` 收口范围为 native 后代与经 `links.json` 关联的 Sub（仅 registry `createdBy=dsh-bridge` 但无 links 关联不纳入，防跨任务误停），60 秒宽限后中断/强制收口、异常 fail-open。设置页拆为 5 个一级页面：`agent-identity` 身份与提示词、`agent-identity-subagents` 子代理与交互、`agent-identity-wrapup` 长轮次收尾、`agent-identity-gate` 成本闸门、`agent-identity-maintenance` 注册与维护（`identity.registryRetentionDays`，默认 30）；每页一个保存入口并提交完整契约。`interactionMode` 在 `subFeedbackStyle` 上方，`monitoring` 时反馈呈现冻结（禁用+原因，保存不提交该字段），`bidirectional` 才可编辑；成本闸门文案统一“有区间（scheduled）/无区间（unscheduled）”：开启 = 该组合下对应价格区间类型的模型走闸门，关闭 = 直接放行。
-- **严格委派**：默认关；`policy.delegation={strict,strictWorkspaces,blockedTools}`，默认禁止 `write/edit/apply_patch/bash/run_code`；委派/通信/读取/身份/团队/看板/日程等受保护工具永不拦；仅有效 Main、Sub 免疫、realpath 子树匹配、热生效；**strict 下 Main 不能跑 bash**（无法静态判只读）。设置页字段：`identity.lead.charterEnabled`、`identity.toastWarnings`、`gate.enabled`、`delegation.strict`、`delegation.strictWorkspaces`；调研见 [STRICT_DELEGATION_RESEARCH](https://github.com/Turroise/dsh-agent-factory/blob/main/docs/STRICT_DELEGATION_RESEARCH.md)。
+- **严格委派**：默认关；`policy.delegation={strict,strictWorkspaces,blockedTools,advisorOnly}`，默认禁止 `write/edit/apply_patch/bash/run_code`；`advisorOnly`（默认关，需 strict + 工作区）开启后额外禁止 `read/grep/glob`，主代理只作顾问；委派/通信/身份/团队/看板/日程等受保护工具永不拦（advisorOnly 的读取工具除外）；仅有效 Main、Sub 免疫、realpath 子树匹配、热生效；**strict 下 Main 不能跑 bash**（无法静态判只读）。设置页字段：`identity.lead.charterEnabled`、`identity.toastWarnings`、`gate.enabled`、`delegation.strict`、`delegation.strictWorkspaces`、`delegation.advisorOnly`；调研见 [STRICT_DELEGATION_RESEARCH](https://github.com/Turroise/dsh-agent-factory/blob/main/docs/STRICT_DELEGATION_RESEARCH.md)。
 - **成本闸门**：唯一真源 `$DSH_HOME/agent-identity/policy.json`（兼容软链 `$DSH_HOME/cost-gate/policy.json`）；**v0.0.6 默认 16 组合矩阵** `<role>.<level>.<origin>.<schedule>`：`role=main|sub`、`level=project|task`、`origin=user|bridge`（createdBy）、`schedule=scheduled|unscheduled`；默认 `*.scheduled` 全 `true`（含 `main.project.user.scheduled` / `main.project.bridge.scheduled`）、`*.unscheduled` 全 `false`；`gate.modelGateRules` 自定义规则命中时优先于矩阵；`gate.bypass` 旧字段可读可写但判定忽略；软窗 08:40–09:00/13:40–14:00，硬窗 09:00–12:00/14:00–18:00（周一至周五，北京时间），周末与公告/节假日（`low-price-windows.txt` + cost-meter）低价；软窗按 soft 计价、硬窗按 hard 计价（无 schedule 但被规则/矩阵判为过闸时按 `default` schedule 计价）；每轮注入 `[cost-gate]` 行（被闸门挡住且非低价时自动登记低价唤醒 watch）；`AGENTS.md` 写成本闸门块（可被 metered-strip 剥离）与不参与剥离的规则块；操作细节放在安装的 `cost-gate` skill；默认 `gate.autoPause.enabled=false`；脚本在 `$DSH_HOME/cost-gate/bin/{enter_cheap.sh,cost_gate.sh,gated_run.sh,cost_gate_status.sh}`。
-- **外部 harness 与工程建议**：`dsh_bridge` 工具在 DSH 会话可用；CLI 安装在 **`$DSH_HOME/agent-identity/bin/dsh-bridge`**（通常 `~/.dsh/agent-identity/bin/dsh-bridge`，同目录有 `dsh-brief`/`agent-identity`）；把该绝对路径告诉其他 harness 的模型即可（`list --json`、`send <sid> "…"`、`reply "…"`、`escalate "…"`、`create --cwd <dir>` 默认 Sub、`wait`、`brief`；`reply`/`escalate` 需 `--from-session` 或 `DSH_SESSION_ID` 才能自动解析目标）；卸载后须停用，重装恢复。建议用 `.git` 管理 project/task、工作区路径与实际目录一一对应。
+- **外部 harness 与工程建议**：`dsh_bridge` 工具在 DSH 会话可用；CLI 安装在 **`$DSH_HOME/agent-identity/bin/dsh-bridge`**（通常 `~/.dsh/agent-identity/bin/dsh-bridge`，同目录有 `dsh-brief`/`agent-identity`）；把该绝对路径告诉其他 harness 的模型即可（`list --json`、`send <sid> "…"`、`reply "…"`、`escalate "…"`、`create --cwd <dir>` 默认 Sub、`wait`、`brief`；`reply`/`escalate` 可用 `--session <sid>` 直接指定目标；省略时按 `--from-session` / `DSH_SESSION_ID` 自动解析）；卸载后须停用，重装恢复。建议用 `.git` 管理 project/task、工作区路径与实际目录一一对应。
 
 ### 5. v0.0.5 消息呈现、交互模式与回滚
 
