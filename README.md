@@ -125,9 +125,9 @@
 
 **使用方法**：
 
-- 每轮先看注入的 `[cost-gate]` 行：报低价或不过闸直接干活；报高价时不要开工，把工作挂起/等待低价，或仅在用户明确要求立即执行、安全/数据完整性紧急、外部截止等例外下开工并说明理由。
+- 每轮先看注入的 `[cost-gate]` 行：报低价或不过闸直接干活；报高价时不要开工，把工作挂起/等待低价，或仅在用户明确要求立即执行、安全/数据完整性紧急、外部截止等例外下开工并说明理由。换言之，用户在梁文谷时间发送提示词会直接开始执行；在梁文峰时间发送提示词，则先执行最小化、低消耗的挂起/等待操作，等进入低价区后再继续（本插件不强制暂停已运行会话）。
 - 过闸会话开工前先过前门（低价秒回，高价阻塞到低价边界，等待期零 API 调用）：`bash $DSH_HOME/cost-gate/bin/enter_cheap.sh --reason "<这轮要干什么>"`；结果交付或后台任务完成后接收工闸门：`bash $DSH_HOME/cost-gate/bin/cost_gate.sh --reason "<任务名>"`。也可用 `gated_run.sh --reason "…" -- <命令>` 先过闸再执行。
-- **推荐搭配**：用 `sentinel` 哨兵（任务完成且当前低价才触发）把唤醒推迟到低价区；或搭配 `dsh-longer-turn`：长轮次在高价时不要调用 `turn_resident_finish`，停止工具调用等待 cost-gate hold 把长轮次 park 到低价边界（也可 `turn_resident_wait` 到下一低价）后在同一长轮次继续。后台 job 完成或 sentinel 触发会唤醒新回合/长轮次，醒来先看当轮 `[cost-gate]` 行。此外，当宿主提供 `watchers` 服务时，插件会为被闸门挡住且处于非低价窗口的会话注册/复用一个指向下一低价边界的时间 watch `cost-gate-low-price`（缺失该服务时 fail-soft）。
+- **推荐搭配**：用 `sentinel` 哨兵（任务完成且当前低价才触发）把唤醒推迟到低价区；或搭配 [dsh-longer-turn](https://github.com/Turroise/dsh-longer-turn)：长轮次在高价时不要调用 `turn_resident_finish`，停止工具调用等待 cost-gate hold 把长轮次 park 到低价边界（也可 `turn_resident_wait` 到下一低价）后在同一长轮次继续。后台 job 完成或 sentinel 触发会唤醒新回合/长轮次，醒来先看当轮 `[cost-gate]` 行。此外，当宿主提供 `watchers` 服务时，插件会为被闸门挡住且处于非低价窗口的会话注册/复用一个指向下一低价边界的时间 watch `cost-gate-low-price`（缺失该服务时 fail-soft）。
 - 排查与状态：注入行与 `node $DSH_HOME/agent-identity/bin/agent-identity eval --explain` 同源，输出 `gated`、`price`、`nextCheap`、`schedule`、`gateSource` 等；`agent-identity status --json` 查看会话身份与闸门判定；`bash $DSH_HOME/cost-gate/bin/cost_gate.sh --print-status` 只读打印当前状态 JSON（`enter_cheap.sh --probe` 在高价时返回退出码 3）。完整操作手册见安装后的 `cost-gate` skill（`$DSH_HOME/skills/cost-gate/SKILL.md`）。
 
 **添加自定义供应商/模型**：
