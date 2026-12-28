@@ -36,8 +36,10 @@ const argv = process.argv.slice(2);
 const [cmd, ...rest] = argv;
 
 function die(message, code = 2) {
-  console.error(`dsh-bridge: ${message}`);
-  process.exit(code);
+  const error = new Error(message);
+  error.dshBridgeDie = true;
+  error.exitCode = code;
+  throw error;
 }
 
 function argOf(name, fallback = '') {
@@ -333,8 +335,18 @@ async function main() {
       die('raw: arguments must be valid JSON');
     }
     const result = await rawCall({ rpc, method: rest[0], args });
-    console.log(JSON.stringify(result.json).slice(0, 4000));
-    return 0;
+    let out = JSON.stringify(result.json ?? null);
+    // Default: emit the complete JSON response (never a half-cut document). DSH_RAW_MAX_CHARS>0
+    // is an explicit opt-in cap for callers that only need a prefix.
+    const maxRaw = process.env.DSH_RAW_MAX_CHARS;
+    const maxChars = maxRaw === undefined || maxRaw === '' ? 0 : Number(maxRaw);
+    if (Number.isFinite(maxChars) && maxChars > 0 && out.length > maxChars) {
+      console.error(`dsh-bridge: raw output truncated to ${maxChars} chars (DSH_RAW_MAX_CHARS)`);
+      out = out.slice(0, maxChars);
+    }
+    console.log(out);
+    const httpFailed = typeof result.status === 'number' && result.status >= 400;
+    return result.ok === false || httpFailed ? 1 : 0;
   }
   if (cmd === 'brief') {
     const sid = rest[0];
@@ -364,8 +376,10 @@ async function main() {
 }
 
 main().then((code) => {
-  if (typeof code === 'number' && code !== 0) process.exit(code);
+  // Setting exitCode instead of calling process.exit() lets Node drain async
+  // stdout pipe writes (large `raw` responses) before exiting.
+  if (typeof code === 'number') process.exitCode = code;
 }, (error) => {
   console.error(`dsh-bridge: ${error instanceof Error ? error.message : String(error)}`);
-  process.exit(1);
+  process.exitCode = error && error.dshBridgeDie ? (error.exitCode ?? 2) : 1;
 });
