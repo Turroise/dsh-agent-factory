@@ -10,6 +10,20 @@
 
 > **v0.0.9 修复**：打开历史旧会话时会话头身份徽标显示「身份不可用 / Identity unavailable」、`GET /agent-identity/session?sessionId=...` 返回 404。根因是旧会话不在 live sessions/agents 列表，`ensureObserved` 仅查 live 会话/注册表而返回 null。现改为 async：先走 live 快路径；未命中时经 `ctx.sessionQuery.listSessions()` 读取持久化会话记录并 `observe()`（保留 origin/delegationDepth/parentSession/title，旧 subagent/child 不被误判为 Main）；仍找不到时合成最小 header 兜底为 auto Main（首次仅 `logWarn` 一次）；所有异步调用点已补 `await`。升级需**重启 `dsh web`** 加载新 Host 代码（客户端无改动）；无数据/policy/配置迁移，见 [docs/releases/v0.0.9.md](docs/releases/v0.0.9.md)。
 
+## 缘起
+
+开发这个插件，最初是因为把 agy（Antigravity）里的 Gemini 反代进 DSH 使用，结果约 5 小时后账号被封，只能回到原版 agy 里使用 Gemini。但完全用 Gemini 跑任务成本太高，于是想到让 Gemini 作为主代理，调用 DSH 中的 Flash 模型作为「子代理会话」，用「大模型 + 小模型」的组合降低费用。
+
+同时，也很佩服各位 bot 插件开发者在工作流上的创新。不过个人的复杂工作流往往需要大量审阅和核对子代理的任务过程，我还是更习惯把一个会话直接当作主代理，再让这个主代理去调用一个团队的工作流。这个插件就是基于这些想法做出来的。
+
+## 亮点与使用建议
+
+- **外部 agent 与 DSH 协作**：外部 agent 可以通过 `dsh-bridge` 与 DSH 里的「大肥鲸」比较流畅地沟通。先在 DSH 中安装好本插件，再在外部 agent / harness 工具里对作为主代理的模型说：`请你读取本地dsh安装的插件dsh-agent-factory的dsh-bridge工具，后续和dsh的子代理团队进行沟通时可以用这个工具`。
+- **身份徽标与自动判定**：安装后，会话上方会显示当前会话的身份；默认自动判定，也可以手动点击切换。插件依据 `.git` 工作区分级自动判断主代理与子代理身份。
+- **推荐的 `.git` 两级工作区结构**：强烈建议使用本插件的朋友用 `.git` 做好工程管理，至少划分 **project 级**和 **task 级**两级工作区（名称可自定义，理论上不影响身份判定）。建议固定一套创建工作区的脚本，并在脚本中为项目级和任务级工作区写入各自的 `AGENTS.md`：DSH 会按「用户级 → 所在工作区」的顺序自动读取，项目级会话会读取用户级 + 项目级提示词，任务级会话会读取用户级 + 项目级 + 任务级提示词。这样，项目级主代理通过 `dsh-bridge` 新建的任务级会话就会默认获得子代理身份。
+- **主题适配**：本插件默认适配 DSH 的主题风格，并额外适配 [dsh-claude-style](https://github.com/Nwflower/dsh-claude-style) 主题风格。
+- **推荐搭配**：建议搭配 [AgentTeams](https://github.com/NanmiCoder/dsh-agent-teams) 插件一起使用，这样作为子代理的会话还可以把任务进一步拆分为更细粒度执行。
+
 ## 速览
 
 | 项目 | 值 |

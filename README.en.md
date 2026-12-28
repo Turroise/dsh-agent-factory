@@ -10,6 +10,20 @@ Provides DeepSeek Harness (DSH 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-rc.1) with per-se
 
 > **v0.0.9 fix**: historical sessions showed "Identity unavailable" in the session header badge and `GET /agent-identity/session?sessionId=...` returned 404. Root cause: old sessions are not in the live sessions/agents lists, and `ensureObserved` only inspected live sessions/registry, returning null. It is now async: the live fast path stays first; on a miss it reads persisted session records through `ctx.sessionQuery.listSessions()` and calls `observe()` (preserving origin/delegationDepth/parentSession/title, so old subagent/child origins are not misclassified as Main); if still unresolved it falls back to a minimal synthetic header resolved as auto Main (only the first occurrence logs a warning); all async call sites now `await` it. Upgrading requires **restarting `dsh web`** to load the new Host code (client unchanged); no data/policy/config migration — see [docs/releases/v0.0.9.md](docs/releases/v0.0.9.md).
 
+## Origin
+
+This plugin started from an attempt to proxy agy's (Antigravity's) Gemini into DSH for use: the account was banned after about five hours, leaving Gemini usable only inside the original agy. Running everything on Gemini alone was too expensive, so we let Gemini act as the main agent and call Flash models in DSH as "subagent sessions" — a big-model + small-model combination to lower cost.
+
+We also really admire the workflow innovations from bot-plugin developers. For personal, complex workflows, however, there is still a lot of review and checking of what subagents actually did; we prefer treating a session itself as the main agent and having that main agent drive a team workflow. That is the idea behind this plugin.
+
+## Highlights and Usage Tips
+
+- **External agents work with DSH**: external agents can talk to the "big fat whale" in DSH fairly smoothly through `dsh-bridge`. Install this plugin in DSH first, then tell the model acting as the main agent in your external agent/harness tool: `请你读取本地dsh安装的插件dsh-agent-factory的dsh-bridge工具，后续和dsh的子代理团队进行沟通时可以用这个工具` ("please read the dsh-bridge tool of the locally installed DSH plugin dsh-agent-factory; you can use this tool later to communicate with DSH's subagent team").
+- **Identity badge and automatic resolution**: after installation, the current session's identity appears above the conversation; it is resolved automatically by default and can also be switched with a click. The plugin infers Main vs Sub from the `.git` workspace hierarchy.
+- **Recommended two-level `.git` workspace layout**: using `.git` for project management is strongly recommended; define at least a **project** level and a **task** level (the names themselves are arbitrary and do not affect identity resolution). Consider a fixed workspace-creation script that writes a project-level and a task-level `AGENTS.md`: DSH reads `AGENTS.md` from the user level down to the current workspace, so a project session reads user + project instructions, and a task session reads user + project + task instructions. A task-level session created by a project-level Main via `dsh-bridge` then defaults to the Sub identity.
+- **Theme support**: matches the default DSH theme and also supports the [dsh-claude-style](https://github.com/Nwflower/dsh-claude-style) theme.
+- **Recommended pairing**: use with [AgentTeams](https://github.com/NanmiCoder/dsh-agent-teams) so Sub sessions can further split their tasks into finer-grained work.
+
 ## At a Glance
 
 | Item | Value |
