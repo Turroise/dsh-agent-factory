@@ -3,7 +3,9 @@
 // subcommands and JSON shapes. Shares lib/bridge.js with the `dsh_bridge` DSH tool.
 //   list  [--running] [--json]
 //   read  <sessionId> [n]
-//   send  <sessionId> "<text>" [--from-session <sid>] [--from-name <name>]   (always steer; --steer accepted as no-op)
+//   send  <sessionId> "<text>" [--force] [--from-session <sid>] [--from-name <name>]
+//         (always steer; --steer accepted as no-op; --force skips the dispatch cost-gate check,
+//          only when the user explicitly authorized starting work in a high-price window)
 //   reply "<text>" [--session <sid>] [--from-session <sid>] [--from-name <name>]   (always steer)
 //   escalate "<text>" [--session <sid>] [--from-session <sid>] [--from-name <name>]   (always steer)
 //   create --cwd <dir> [--preset <id>] [--role main|sub]
@@ -12,9 +14,13 @@
 //   wait  <sessionId> --timeout <sec> [--poll <sec>] [--until-file <path>]
 //   raw   <method> '<jsonArgs>'
 //   brief <sessionId> [--events N] [--max-chars M] [--with-errors] [--out FILE]
+//   set-url [url] [--file PATH]   (URL from argument or stdin; writes $DSH_HOME/run/dsh-web.url 0600)
+//   DSH_WEB_URL=<launch url> overrides the URL file for all commands.
 import process from 'node:process';
 import fs from 'node:fs';
-import { createRpc } from '../lib/rpc.js';
+import os from 'node:os';
+import path from 'node:path';
+import { createRpc, validateLaunchUrl, redactLaunchUrl } from '../lib/rpc.js';
 import { loadPolicy, resolveHome } from '../lib/policy.js';
 import { createRegistryStore, createIdentityService } from '../lib/registry.js';
 import {
@@ -67,6 +73,56 @@ function homeOf() {
   } catch {
     return process.env.DSH_AGENT_IDENTITY_HOME || '';
   }
+}
+
+function readStdin() {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => { data += chunk; });
+    process.stdin.on('end', () => resolve(data));
+    process.stdin.on('error', reject);
+  });
+}
+
+function writeLaunchUrlFile(file, url) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  fs.writeFileSync(tmp, `${url}\n`, { encoding: 'utf8', mode: 0o600 });
+  fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, file);
+  fs.chmodSync(file, 0o600);
+}
+
+async function runSetUrl(values) {
+  let file = '';
+  let url = '';
+  for (let i = 0; i < values.length; i += 1) {
+    const value = values[i];
+    if (value === '--file') {
+      file = values[i + 1] || '';
+      i += 1;
+      continue;
+    }
+    if (value.startsWith('--file=')) {
+      file = value.slice('--file='.length);
+      continue;
+    }
+    if (value.startsWith('--')) die(`set-url: unknown flag ${value}`, 2);
+    if (url !== '') die('usage: set-url [url] [--file PATH]', 2);
+    url = value;
+  }
+  if (url === '') {
+    if (process.stdin.isTTY) die('usage: set-url [url] [--file PATH]  (or pipe the URL on stdin)', 2);
+    url = (await readStdin()).trim();
+  }
+  const checked = validateLaunchUrl(url);
+  if (!checked.ok) die(`set-url: ${checked.error}`, 2);
+  const dshHome = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+  const target = file || process.env.DSH_WEB_URL_FILE || path.join(dshHome, 'run', 'dsh-web.url');
+  writeLaunchUrlFile(target, checked.url);
+  console.log(JSON.stringify({ ok: true, action: 'set-url', file: target, url: redactLaunchUrl(checked.url) }));
+  return 0;
 }
 
 function policyOf() {
@@ -145,8 +201,15 @@ function serviceOf(home, policy) {
 
 async function main() {
   if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
-    console.log('usage: dsh-bridge list|read|send|reply|escalate|create|model|status|wait|raw|brief ...');
+    console.log('usage: dsh-bridge list|read|send|reply|escalate|create|model|status|wait|raw|brief|set-url ...');
+    console.log('  send <sessionId> <text> [--force] [--from-session <sid>] [--from-name <name>]');
+    console.log('       --force: skip the dispatch cost-gate check (only when the user explicitly authorized)');
+    console.log('  set-url [url] [--file PATH]: write the DSH web launch URL (arg or stdin) to $DSH_HOME/run/dsh-web.url (0600)');
+    console.log('  env DSH_WEB_URL=<launch url>: use this URL directly instead of the URL file');
     return 0;
+  }
+  if (cmd === 'set-url') {
+    return runSetUrl(rest);
   }
   const client = createRpc({ env: process.env });
   const rpc = client.rpc;
@@ -167,14 +230,16 @@ async function main() {
   }
   if (cmd === 'send') {
     const sid = rest[0];
-    if (!sid) die('usage: send <sessionId> <text> [--from-session <sid>] [--from-name <name>]  (always steer; --steer accepted as no-op)');
-    const text = stripFlags(rest.slice(1), ['--steer'], ['--from-session', '--from-name']).join(' ');
+    if (!sid) die('usage: send <sessionId> <text> [--force] [--from-session <sid>] [--from-name <name>]  (always steer; --steer accepted as no-op)');
+    const force = rest.includes('--force');
+    const text = stripFlags(rest.slice(1), ['--steer', '--force'], ['--from-session', '--from-name']).join(' ');
     if (!text) die('usage: send <sessionId> <text>');
     const hostResult = await tryHostBridge(client, {
       action: 'send',
       sessionId: sid,
       text,
       steer: true,
+      ...(force ? { force: true } : {}),
       fromSession: argOf('--from-session') || process.env.DSH_SESSION_ID || '',
       fromName: argOf('--from-name'),
     });
@@ -184,7 +249,7 @@ async function main() {
     }
     const sender = await senderFor({ fromSession: argOf('--from-session'), fromName: argOf('--from-name'), client });
     let targetStatus = service?.status(sid) ?? null;
-    if (targetStatus) {
+    if (targetStatus && !force) {
       let provider;
       let model;
       try {
@@ -204,7 +269,7 @@ async function main() {
       }
     }
     const result = await dispatchBridge(
-      { action: 'send', sessionId: sid, text, steer: true },
+      { action: 'send', sessionId: sid, text, steer: true, ...(force ? { force: true } : {}) },
       { rpc, service, policy, gate: await loadGate(), env: process.env, sender },
     );
     console.log(JSON.stringify(result));

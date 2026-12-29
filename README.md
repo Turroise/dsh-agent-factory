@@ -52,7 +52,17 @@
 
 > 请你读取本地dsh安装的插件dsh-agent-factory的dsh-bridge工具，后续和dsh的子代理团队进行沟通时可以用这个工具。
 
-外部 harness 使用命令行入口 `$DSH_HOME/agent-identity/bin/dsh-bridge`（通常为 `~/.dsh/agent-identity/bin/dsh-bridge`，同目录还有 `dsh-brief`、`agent-identity`）；把该路径告诉外部模型即可。常用动作：`list`、`read`、`send`、`reply`、`escalate`、`create`（默认 Sub）、`wait`、`brief`；`reply`/`escalate` 可用 `--session <sid>` 直接指定目标；省略时按 `--from-session` / `DSH_SESSION_ID` 自动解析（Lead/创建者，再回退最近来信会话）。`send` 仍按目标会话执行成本闸门检查，`reply`/`escalate` 跳过闸门。卸载插件后 CLI 会被移除，外部 harness 需停用。
+外部 harness 使用命令行入口 `$DSH_HOME/agent-identity/bin/dsh-bridge`（通常为 `~/.dsh/agent-identity/bin/dsh-bridge`，同目录还有 `dsh-brief`、`agent-identity`）；把该路径告诉外部模型即可。常用动作：`list`、`read`、`send`、`reply`、`escalate`、`create`（默认 Sub）、`wait`、`brief`、`set-url`；`reply`/`escalate` 可用 `--session <sid>` 直接指定目标；省略时按 `--from-session` / `DSH_SESSION_ID` 自动解析（Lead/创建者，再回退最近来信会话）。`send` 仍按目标会话执行成本闸门检查：解析不到目标 provider/model 时 fail-open（不拦截，结果附 `note`）；仅在用户明确授权高价区开工时用 `--force` 显式跳过闸门。`reply`/`escalate` 跳过闸门。0.4 的 launch URL（含 token）可用 `dsh-bridge set-url [url] [--file PATH]`（参数或 stdin）写入 `$DSH_HOME/run/dsh-web.url`（0600，输出打码 URL），或经 `DSH_WEB_URL` 环境变量直接提供。卸载插件后 CLI 会被移除，外部 harness 需停用。
+
+**运行前提与 launch URL**：
+
+- **依赖**：Node.js ≥ 22、运行中的 DSH Web，以及它本次启动的 launch URL（含 launch token）。`dsh web --no-open` 的启动输出里有一行 `dsh web: http://127.0.0.1:3080/?token=...`；token 每次重启刷新，勿写进日志、仓库或共享记录。
+- **提供 URL（任选其一）**：
+  - 运行 `dsh-bridge set-url 'http://127.0.0.1:3080/?token=...'`（也支持 `echo 'URL' | dsh-bridge set-url` 或 `--file <path>`）：校验 http(s) 且含 token，原子写入 `$DSH_HOME/run/dsh-web.url`（默认 0600；`DSH_WEB_URL_FILE` 或 `--file` 可改目标），输出打码 URL；
+  - 环境变量 `DSH_WEB_URL=<完整 launch URL>`（须含 token；不带 token 的裸 base URL 会被忽略并回退 URL 文件）；
+  - 环境变量 `DSH_WEB_URL_FILE=<URL 文件路径>` 指定 URL 文件。
+- **与 `dsh_web` 脚本的关系**：本插件不依赖 `dsh_web` 脚本本身；该脚本只是本机宿主启动包装，负责在启动时写 `run/dsh-web.url`。插件/CLI 只经上述环境变量或文件读取 URL。
+- **Host 路由与 CLI fallback**：`send`/`reply`/`escalate` 优先走 `POST /agent-identity/bridge/send`（Host 原生投递、实时模型路由），该路由要求 `dsh web` 加载了本插件；未加载（或路由不可用）时 CLI 自动回落直连 RPC，`list`/`read`/`send` 等仍可用（dispatch 闸门改由 CLI 侧按会话投影评估）。
 
 > [!NOTE]
 > 让 **agy** 作为主代理调用 DSH 子代理时，请在 agy 会话中显式声明：**禁止 DSH 会话调用 `agy -p` 或 `agy acp`**。据社区反馈，`agy -p` / `agy acp` 有小概率触发 Google 风控封号；推荐由 agy 作为主代理，通过 `dsh-bridge` CLI 与 DSH 子代理团队沟通
@@ -117,6 +127,7 @@
 - **16 组合矩阵** `gate.identityMatrix`：键为 `<role>.<level>.<origin>.<schedule>`，即 `main|sub` × `project|task` × `user|bridge`（创建来源 `createdBy`）× `scheduled|unscheduled`（模型是否具备峰谷区间）。默认所有 `*.scheduled` 为 `true`（过闸，含 `main.project.*.scheduled`）、所有 `*.unscheduled` 为 `false`（放行）。
 - **`gate.modelGateRules` 优先于矩阵**：命中规则时按其 `gated` 判定；优先级 精确 `provider+model` > `provider/*` > `*/model` > `*/*`。`gated=true` 强制过闸，`gated=false` 永不过闸。
 - **fail-open**：本地 provider（`local-*`）始终不过闸；身份未知（role/level 未知）fail-open；`gate.enabled=false` 全部放行。
+- **派工闸门评估目标会话的模型路由**：`dsh-bridge send` / `dsh_bridge send` 投递前按目标会话的 provider/model 判定闸门（Host 侧优先取 live agent 的当前模型路由，CLI fallback 取会话投影的 `model`）。目标 provider/model 无法解析时 **fail-open**（不拦截，结果附 `note`），不再因取不到模型而按默认时间窗误拦。
 - **默认时间窗**（`Asia/Shanghai`，周一至周五 `peakDows=[1,2,3,4,5]`；其余时间与周末为低价）：
   - 软窗（soft，派工闸门预警，只停新派工，在跑任务可继续到硬闸门）：`08:40–09:00`、`13:40–14:00`；
   - 硬窗（hard，真实高价）：`09:00–12:00`、`14:00–18:00`。
@@ -126,6 +137,7 @@
 **使用方法**：
 
 - 每轮先看注入的 `[cost-gate]` 行：报低价或不过闸直接干活；报高价时不要开工，把工作挂起/等待低价，或仅在用户明确要求立即执行、安全/数据完整性紧急、外部截止等例外下开工并说明理由。换言之，用户在梁文谷时间发送提示词会直接开始执行；在梁文峰时间发送提示词，则先执行最小化、低消耗的挂起/等待操作，等进入低价区后再继续（本插件不强制暂停已运行会话）。
+- **`send` 显式豁免**：`dsh-bridge send <sessionId> "<text>" --force`（`dsh_bridge` 工具传 `force: true`）是官方显式豁免参数，跳过本次 dispatch 的成本闸门检查（结果带 `forced:true`）；仅在用户明确授权高价区开工时使用。`reply`/`escalate` 本就不做 dispatch 闸门检查；`enter_cheap.sh`/`cost_gate.sh` 的 `--force` 是另一层脚本参数，不能代替用户授权。
 - 过闸会话开工前先过前门（低价秒回，高价阻塞到低价边界，等待期零 API 调用）：`bash $DSH_HOME/cost-gate/bin/enter_cheap.sh --reason "<这轮要干什么>"`；结果交付或后台任务完成后接收工闸门：`bash $DSH_HOME/cost-gate/bin/cost_gate.sh --reason "<任务名>"`。也可用 `gated_run.sh --reason "…" -- <命令>` 先过闸再执行。
 - **推荐搭配**：用 `sentinel` 哨兵（任务完成且当前低价才触发）把唤醒推迟到低价区；或搭配 [dsh-longer-turn](https://github.com/Turroise/dsh-longer-turn)：长轮次在高价时不要调用 `turn_resident_finish`，停止工具调用等待 cost-gate hold 把长轮次 park 到低价边界（也可 `turn_resident_wait` 到下一低价）后在同一长轮次继续。后台 job 完成或 sentinel 触发会唤醒新回合/长轮次，醒来先看当轮 `[cost-gate]` 行。此外，当宿主提供 `watchers` 服务时，插件会为被闸门挡住且处于非低价窗口的会话注册/复用一个指向下一低价边界的时间 watch `cost-gate-low-price`（缺失该服务时 fail-soft）。
 - 排查与状态：注入行与 `node $DSH_HOME/agent-identity/bin/agent-identity eval --explain` 同源，输出 `gated`、`price`、`nextCheap`、`schedule`、`gateSource` 等；`agent-identity status --json` 查看会话身份与闸门判定；`bash $DSH_HOME/cost-gate/bin/cost_gate.sh --print-status` 只读打印当前状态 JSON（`enter_cheap.sh --probe` 在高价时返回退出码 3）。完整操作手册见安装后的 `cost-gate` skill（`$DSH_HOME/skills/cost-gate/SKILL.md`）。
@@ -149,7 +161,7 @@
 }
 ```
 
-  `modelGateRules` 的 `provider`/`model` 非空，按 trim 后精确匹配、区分大小写（`*` 为通配）；`providerModelOverrides` 的键按 `<provider>/<model>`、`<provider>/*`、`*` 顺序查找，`schedule: "default"` 引用默认时间窗（也可写 `"none"` 表示无区间，或内联覆盖 `softWindows`/`hardWindows`/`peakDows`/`timezone`，或引用自定义命名 schedule）。修改保存后热生效。
+  `modelGateRules` 的 `provider`/`model` 非空，按 trim 后精确匹配、区分大小写（`*` 为通配）；`providerModelOverrides` 的键按 `<provider>/<model>`、`<provider>/*`、`*` 顺序查找，`schedule: "default"` 引用默认时间窗（也可写 `"none"` 表示无区间，或内联覆盖 `softWindows`/`hardWindows`/`peakDows`/`timezone`，或引用自定义命名 schedule）。修改保存后热生效。要让某 provider/model **无条件不过闸**（即使身份矩阵判为过闸或该路由有 schedule），用 `gate.modelGateRules` 加一条 `{ "provider": "...", "model": "...", "gated": false }`；`providerModelOverrides` 的 `schedule: "none"` 只是让路由成为 unscheduled（默认按矩阵不过闸），不会覆盖 `gated:true` 规则或 `unscheduled=true` 矩阵项。
 
 ## 速览
 
@@ -406,7 +418,7 @@ bash scripts/rollback.sh --backup "$HOME/.dsh/agent-identity/backup/install-<sta
 - **v0.0.6 自动低价唤醒**：依赖宿主可选 watchers 服务；离线/stub 已验注册契约、复用/清理与 fail-soft，真实 Host watcher 在下一低价边界的点火尚未在真实宿主观察（本版发布任务不重启/不安装 live）；watch target 含当前秒/毫秒，重新组装可能先 cancel 再 register，但同一会话 active auto watch 恒 ≤1；不依赖 `dsh-longer-turn`/`dsh-pause-resume`。
 - **v0.0.6 设置页旧 API 兼容**：响应缺 `identityMatrix`/`modelGateRules` 时客户端回默认；`GET /agent-identity/settings` 的 `effective` 不一定含这两项（客户端从 policy 读取；`effective` 有部分键时覆盖，其余回退 policy/默认）。
 - **v0.0.7 收口/设置页边界**：Review Packet 与 wrap-up 仅对 Main 的 resident 长轮次生效，Sub/standby/非 resident 不拦截；缺失 `turnResident`/`timeline`/`subagents` 服务时 fail-open（Packet 标注 unavailable）；bridge 独立 Sub 需经 `links.json`（`lead`/`lastInbound`）关联且 role=sub，仅 registry `createdBy=dsh-bridge` 但无 links 关联不纳入（防跨任务误停）；宽限 60 秒，interrupt/force 失败仅告警并放行；`wait_agent` 通过 agent-scoped `tools.restrict` + pre-execute/guard 双保险，热切换对已运行 agent 尽力而为；5 页设置拆分后旧缓存客户端仍按旧页渲染（后端 API 兼容），升级后刷新浏览器；旧包 deprecation 需 npm 包维护者执行。
-- **v0.1.1 DSH 0.4 适配边界**：0.4.0-rc.1 的 `dsh web` 不写 `$DSH_HOME/run/dsh-web.url`，迁移到 0.4 时外部启动器须写入该文件（或为 CLI 设置 `DSH_WEB_URL_FILE`），否则 `dsh-bridge create` 报 `dsh-web.url not found`；0.4 路由默认需要 launch-token cookie（浏览器同源正常，无 cookie 的 CLI 请求 401）；插件 `readGuard` 仍仅放行 loopback（非 loopback 主机 403）；缺少 `dsh-longer-turn`/`turnResident.registerFinishGuard` 时告警一次并保留 pre-execute finish 兜底。
+- **v0.1.1 DSH 0.4 适配边界**：0.4.0-rc.1 的 `dsh web` 不写 `$DSH_HOME/run/dsh-web.url`；现在支持 `DSH_WEB_URL`（含 token 的完整 launch URL，优先）、`DSH_WEB_URL_FILE`（自定义 URL 文件路径）与 `dsh-bridge set-url`（写入 `$DSH_HOME/run/dsh-web.url`，0600），不再只能靠外部启动器写文件；三者都未提供且无 URL 文件时 `dsh-bridge create` 报 `dsh-web.url not found`；0.4 路由默认需要 launch-token cookie（浏览器同源正常，无 cookie 的 CLI 请求 401）；插件 `readGuard` 仍仅放行 loopback（非 loopback 主机 403）；缺少 `dsh-longer-turn`/`turnResident.registerFinishGuard` 时告警一次并保留 pre-execute finish 兜底。
 
 ### 未真机项（仅离线 / shadow / core 覆盖，不是产品失败）
 
