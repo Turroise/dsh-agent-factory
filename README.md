@@ -63,7 +63,6 @@
   - 运行 `dsh-bridge set-url 'http://127.0.0.1:3080/?token=...'`（也支持 `echo 'URL' | dsh-bridge set-url` 或 `--file <path>`）：校验 http(s) 且含 token，原子写入 `$DSH_HOME/run/dsh-web.url`（默认 0600；`DSH_WEB_URL_FILE` 或 `--file` 可改目标），输出打码 URL；
   - 环境变量 `DSH_WEB_URL=<完整 launch URL>`（须含 token；不带 token 的裸 base URL 会被忽略并回退 URL 文件）；
   - 环境变量 `DSH_WEB_URL_FILE=<URL 文件路径>` 指定 URL 文件。
-- **Cookie 缓存**：首次换到的会话 cookie 以 0600 缓存在 URL 文件同目录的 `dsh-web.cookie`（默认 `$DSH_HOME/run/dsh-web.cookie`，可用 `DSH_WEB_COOKIE_FILE` 改路径），后续 CLI/请求复用它而不重复用 launch token 交换；只有收到 401/403 或缓存 origin 不匹配时才重新交换一次。这样每次调用不会在 DSH 的 `host-authentication-token` 设备凭据账本里新增一条记录（长期累积会让每次交换重写整个 `.credentials.yaml` 而变慢）。
 - **与 `dsh_web` 脚本的关系**：本插件不依赖 `dsh_web` 脚本本身；该脚本只是本机宿主启动包装，负责在启动时写 `run/dsh-web.url`。插件/CLI 只经上述环境变量或文件读取 URL。
 - **Host 路由与 CLI fallback**：`send`/`reply`/`escalate` 优先走 `POST /agent-identity/bridge/send`（Host 原生投递、实时模型路由），该路由要求 `dsh web` 加载了本插件；未加载（或路由不可用）时 CLI 自动回落直连 RPC，`list`/`read`/`send` 等仍可用（dispatch 闸门改由 CLI 侧按会话投影评估）。
 
