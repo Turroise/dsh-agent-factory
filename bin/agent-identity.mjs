@@ -57,6 +57,7 @@ import { identityForSession } from '../lib/metered-strip.js';
 import { checkGateClock } from '../lib/gate-clock.js';
 import { applyPrompts, promptsStatus } from '../lib/prompts-install.js';
 import { installSkill, uninstallSkill, skillStatus } from '../lib/skill-install.js';
+import { shQuote } from '../lib/host-utils.js';
 
 const BOOLEAN_FLAGS = new Set([
   'json', 'shell', 'explain', 'help', 'h', 'init', 'get', 'validate', 'force',
@@ -102,10 +103,6 @@ function parseArgs(argv) {
     }
   }
   return out;
-}
-
-function shQuote(value) {
-  return `'${String(value).replace(/'/g, "'\\''")}'`;
 }
 
 function envWithPolicyFile(args, base = process.env) {
@@ -223,7 +220,6 @@ function buildExplain({ decision, ctx, policy, detailed, env, longTurn }) {
   lines.push(`gateSource     : ${d.gateSource || 'none'} · scheduled=${Boolean(d.scheduled)} · createdBy=${d.createdBy || 'user'}`);
   lines.push(`matrix         : ${d.matrixKey ? `${d.matrixKey}=${d.matrixGated}` : '(identity unknown)'}`);
   lines.push(`modelRule      : ${d.modelGateRule ? `${d.modelGateRule.provider}/${d.modelGateRule.model} -> gated=${d.modelGateRule.gated}` : '(none)'}`);
-  lines.push(`legacy bypass  : ${d.bypassKey ? `${d.bypassKey}=${d.legacyBypass} (ignored)` : '(identity unknown)'}`);
   lines.push(`windows        : soft=${d.windows.softWindows.map((w) => w.join('-')).join(' ') || 'none'} hard=${d.windows.hardWindows.map((w) => w.join('-')).join(' ') || 'none'} peakDows=${(d.peakDows || []).join(',')}`);
   lines.push(`result         : gated=${d.gated} · reason=${d.reason}`);
   lines.push(`price          : ${d.price} · holidays(announced=${d.holidays.announced}, pluginHoliday=${d.holidays.pluginHoliday})`);

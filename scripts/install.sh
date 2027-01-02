@@ -187,7 +187,12 @@ if [ "$DO_SCRIPTS" -eq 1 ]; then
       continue
     fi
     backup_file "$dst" "cost-gate/$rel"
-    run_or_plan "install $dst" install -D -m 755 "$src" "$dst"
+    if [ "$REAL" -eq 1 ]; then
+      say "[apply] install $dst"
+      mkdir -p "$(dirname "$dst")" && install -m 755 "$src" "$dst"
+    else
+      say "[dry-run] install $dst :: mkdir -p $(dirname "$dst") && install -m 755 $src $dst"
+    fi
   done
 fi
 

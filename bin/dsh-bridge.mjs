@@ -8,7 +8,7 @@
 //          only when the user explicitly authorized starting work in a high-price window)
 //   reply "<text>" [--session <sid>] [--from-session <sid>] [--from-name <name>]   (always steer)
 //   escalate "<text>" [--session <sid>] [--from-session <sid>] [--from-name <name>]   (always steer)
-//   create --cwd <dir> [--preset <id>] [--role main|sub]
+//   create (--cwd <dir> | --workspace-id <id>) [--preset <id>] [--role main|sub]
 //   model <sessionId> <provider> <model> [effort]
 //   status <sessionId>
 //   wait  <sessionId> --timeout <sec> [--poll <sec>] [--until-file <path>]
@@ -190,7 +190,7 @@ async function loadGate() {
   }
 }
 
-function serviceOf(home, policy) {
+function createIdentitySvc(home, policy) {
   if (!home) return null;
   try {
     return createIdentityService({ home, policy: () => policy });
@@ -215,7 +215,7 @@ async function main() {
   const rpc = client.rpc;
   const home = homeOf();
   const policy = policyOf();
-  const service = serviceOf(home, policy);
+  const service = createIdentitySvc(home, policy);
 
   if (cmd === 'list') {
     const rows = await listSessions({ rpc, running: rest.includes('--running') });
@@ -305,6 +305,7 @@ async function main() {
   }
   if (cmd === 'create') {
     const cwd = argOf('--cwd');
+    const workspaceId = argOf('--workspace-id');
     const preset = argOf('--preset');
     const role = argOf('--role', 'sub') === 'main' ? 'main' : 'sub';
     // Prefer the live plugin route so the registry is updated in-process immediately.
@@ -312,7 +313,13 @@ async function main() {
       const response = await client.request('/agent-identity/bridge/create', {
         method: 'POST',
         headers: { 'x-dsh-agent-identity': '1' },
-        body: { cwd, preset, role, fromSession: process.env.DSH_SESSION_ID || '' },
+        body: {
+          cwd,
+          ...(workspaceId ? { workspaceId } : {}),
+          preset,
+          role,
+          fromSession: process.env.DSH_SESSION_ID || '',
+        },
       });
       if (response.status === 200 && response.json && typeof response.json === 'object') {
         console.log(JSON.stringify(response.json));
@@ -323,15 +330,15 @@ async function main() {
     }
     // Fallback: direct RPC; record the create intent (reconciled by cwd) and the bridge marker.
     const store = createRegistryStore({ home });
-    store.addPendingCreate({ cwd, preset });
-    const created = await createSession({ rpc, cwd, preset });
+    if (cwd) store.addPendingCreate({ cwd, preset });
+    const created = await createSession({ rpc, cwd, workspaceId, preset });
     if (!created.ok) {
       console.log(JSON.stringify({ ok: false, error: created.error, result: created.result }));
       return 1;
     }
     if (created.sessionId && role === 'sub') {
       store.markBridge(created.sessionId, { cwd, preset, role: 'sub' });
-    } else {
+    } else if (cwd) {
       store.consumePendingCreate(cwd);
     }
     console.log(JSON.stringify({
@@ -340,6 +347,7 @@ async function main() {
       sessionId: created.sessionId,
       role,
       agentPreset: created.agentPreset,
+      ...(created.workspaceId ? { workspaceId: created.workspaceId } : {}),
       result: created.result,
     }));
     return 0;

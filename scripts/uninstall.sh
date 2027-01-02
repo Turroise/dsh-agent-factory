@@ -108,15 +108,17 @@ fi
 say "dsh-agent-factory uninstall (DSH_HOME=$DSH_HOME, mode=$([ "$REAL" -eq 1 ] && echo REAL || echo DRY-RUN), purge=$([ "$PURGE" -eq 1 ] && echo ON || echo off))"
 say ""
 say "=== 预检报告 (preflight report) ==="
-outer_n=0; inner_n=0; outer_end_n=0
+outer_n=0; inner_n=0; outer_end_n=0; rules_n=0; rules_end_n=0
 if [ -f "$AGENTS_FILE" ]; then
   outer_n="$(count_in_file '<!-- dsh-agent-identity:cost-gate:begin -->' "$AGENTS_FILE")"
   outer_end_n="$(count_in_file '<!-- dsh-agent-identity:cost-gate:end -->' "$AGENTS_FILE")"
+  rules_n="$(count_in_file '<!-- dsh-agent-identity:rules:begin -->' "$AGENTS_FILE")"
+  rules_end_n="$(count_in_file '<!-- dsh-agent-identity:rules:end -->' "$AGENTS_FILE")"
   inner_n="$(count_in_file '<!-- dsh:metered-only:begin -->' "$AGENTS_FILE")"
 fi
 say "will_remove:"
-if [ "$DO_PROMPT" -eq 1 ] && [ "$outer_n" != "0" ]; then
-  say "  - managed cost-gate block in $AGENTS_FILE (begin=$outer_n end=$outer_end_n; old metered-only blocks kept: $inner_n)"
+if [ "$DO_PROMPT" -eq 1 ] && { [ "$outer_n" != "0" ] || [ "$rules_n" != "0" ]; }; then
+  say "  - managed blocks in $AGENTS_FILE (cost-gate begin=$outer_n end=$outer_end_n; rules begin=$rules_n end=$rules_end_n; old metered-only blocks kept: $inner_n)"
 elif [ "$DO_PROMPT" -eq 1 ]; then
   say "  - (prompt block) none present in $AGENTS_FILE"
 fi
@@ -219,7 +221,7 @@ fi
 # purge backup must be taken before anything modifies/removes files
 if [ "$PURGE" -eq 1 ] && [ "$REAL" -eq 1 ]; then
   mkdir -p "$BACKUP" 2>/dev/null || { echo "uninstall.sh: cannot create backup dir $BACKUP" >&2; exit 1; }
-  for f in policy.json registry.json; do
+  for f in policy.json registry.json links.json skills.installed.json pending-bridge.json; do
     [ -f "$ID_HOME/$f" ] && cp -a "$ID_HOME/$f" "$BACKUP/$f"
   done
   [ -f "$AGENTS_FILE" ] && cp -a "$AGENTS_FILE" "$BACKUP/AGENTS.md"
@@ -322,13 +324,13 @@ if [ "$PURGE" -eq 1 ]; then
       # Preserve explicit policy.prompts.* files even if they live inside the
       # data dir (policy.prompts external paths are never touched).
       PURGE_RC=0
-      PLUGIN_ROOT="$PLUGIN_ROOT" ID_HOME="$ID_HOME" "$NODE_BIN" --input-type=module -e '
+      PLUGIN_ROOT="$PLUGIN_ROOT" ID_HOME="$ID_HOME" DSH_HOME="$DSH_HOME" "$NODE_BIN" --input-type=module -e '
         import fs from "node:fs";
         import path from "node:path";
         import { pathToFileURL } from "node:url";
         const { explicitPromptPaths } = await import(pathToFileURL(process.env.PLUGIN_ROOT + "/lib/prompts-install.js").href);
         const home = process.env.ID_HOME;
-        const env = { ...process.env, DSH_HOME: path.dirname(home) };
+        const env = { ...process.env, DSH_HOME: process.env.DSH_HOME || path.dirname(home) };
         const protectedSet = new Set(
           explicitPromptPaths({ home, env })
             .filter((e) => e.insideHome)
